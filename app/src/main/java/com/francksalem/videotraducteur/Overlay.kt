@@ -35,6 +35,7 @@ class Overlay(
     private val txtFr: TextView = vue.findViewById(R.id.txtFr)
     private val txtEn: TextView = vue.findViewById(R.id.txtEn)
     private val txtStatut: TextView = vue.findViewById(R.id.txtStatut)
+    private val txtAlerteVoix: TextView = vue.findViewById(R.id.txtAlerteVoix)
     private val btnVoix: TextView = vue.findViewById(R.id.btnVoix)
     private val btnFermer: TextView = vue.findViewById(R.id.btnFermer)
 
@@ -76,6 +77,12 @@ class Overlay(
     fun statut(texte: String?) {
         txtStatut.text = texte ?: ""
         txtStatut.visibility = if (texte.isNullOrBlank()) View.GONE else View.VISIBLE
+    }
+
+    /** Problème de voix, affiché en permanence (null pour le cacher). */
+    fun alerteVoix(texte: String?) {
+        txtAlerteVoix.text = texte ?: ""
+        txtAlerteVoix.visibility = if (texte.isNullOrBlank()) View.GONE else View.VISIBLE
     }
 
     fun anglais(texte: String) {

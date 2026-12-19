@@ -14,41 +14,62 @@ import java.io.File
 import java.util.Locale
 
 /**
- * Voix française « renforcée » :
- * le texte est d'abord synthétisé dans un petit fichier, puis joué avec un
- * amplificateur (LoudnessEnhancer) pour parler plus fort que le film.
+ * Voix française « renforcée ».
  *
- * Joué en « assistant » (pas « média ») : l'application ne recapte pas sa propre voix.
+ * 1. Le texte est synthétisé dans un petit fichier, puis joué par l'application elle-même
+ *    avec un amplificateur (LoudnessEnhancer) → la voix parle plus fort que le film.
+ * 2. Si cette méthode échoue sur le téléphone, on bascule automatiquement sur la
+ *    lecture directe par le moteur de synthèse vocale.
+ *
+ * La voix est jouée comme un média normal (même volume que le film), mais marquée
+ * « ne pas capturer » : l'application ne réécoute jamais sa propre voix.
  * Toutes les méthodes publiques s'appellent depuis le thread principal.
  */
 class VoixFrancaise(
     private val ctx: Context,
     private val prefs: Prefs,
-    private val surDebut: () -> Unit,
-    private val surFin: () -> Unit,
-    private val surErreur: (String) -> Unit,
+    private val surDebut: () -> Unit = {},
+    private val surFin: () -> Unit = {},
+    private val surErreur: (String) -> Unit = {},
+    private val surPret: (String) -> Unit = {},
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val dossier = File(ctx.cacheDir, "voix")
     private var tts: TextToSpeech? = null
     private var pret = false
+    private var moteur = ""
 
-    private val enSynthese = LinkedHashMap<String, File>()
+    /** true = lecture directe par le moteur (si la méthode « fichier » ne marche pas). */
+    private var modeDirect = false
+
+    private val enSynthese = LinkedHashMap<String, Pair<File, String>>()
+    private val enDirect = HashSet<String>()
     private val aJouer = ArrayDeque<File>()
     private var lecteur: MediaPlayer? = null
     private var amplificateur: LoudnessEnhancer? = null
     private var compteur = 0
     private var parle = false
 
-    private val attributs = AudioAttributes.Builder()
-        .setUsage(AudioAttributes.USAGE_ASSISTANT)
+    private val attributs: AudioAttributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_MEDIA)
         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+        .setAllowedCapturePolicy(AudioAttributes.ALLOW_CAPTURE_BY_NONE)
         .build()
 
     fun demarrer() {
         dossier.mkdirs()
         dossier.listFiles()?.forEach { it.delete() }
-        tts = TextToSpeech(ctx) { statut -> main.post { configurer(statut) } }
+        // Le moteur Google a presque toujours une voix française ; sinon moteur par défaut.
+        val google = "com.google.android.tts"
+        val aGoogle = try {
+            ctx.packageManager.getPackageInfo(google, 0)
+            true
+        } catch (_: Exception) {
+            false
+        }
+        moteur = if (aGoogle) google else ""
+        val ecouteur = TextToSpeech.OnInitListener { statut -> main.post { configurer(statut) } }
+        tts = if (aGoogle) TextToSpeech(ctx, ecouteur, google) else TextToSpeech(ctx, ecouteur)
     }
 
     private fun configurer(statut: Int) {
@@ -57,6 +78,7 @@ class VoixFrancaise(
             surErreur("Synthèse vocale indisponible sur ce téléphone.")
             return
         }
+        if (moteur.isBlank()) moteur = t.defaultEngine ?: ""
         var r = t.setLanguage(Locale.FRANCE)
         if (r < 0) r = t.setLanguage(Locale.FRENCH)
         pret = r >= 0
@@ -65,53 +87,105 @@ class VoixFrancaise(
         t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {}
             override fun onDone(utteranceId: String?) {
-                main.post { syntheseFinie(utteranceId, true) }
+                main.post { termine(utteranceId, true) }
             }
 
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String?) {
-                main.post { syntheseFinie(utteranceId, false) }
+                main.post { termine(utteranceId, false) }
             }
 
             override fun onError(utteranceId: String?, errorCode: Int) {
-                main.post { syntheseFinie(utteranceId, false) }
+                main.post { termine(utteranceId, false) }
             }
 
             override fun onStop(utteranceId: String?, interrupted: Boolean) {
-                main.post { syntheseFinie(utteranceId, false) }
+                main.post { termine(utteranceId, false, arretVolontaire = true) }
             }
         })
-        if (!pret) {
-            surErreur("Voix française absente : installez-la dans Paramètres › Synthèse vocale.")
+        if (pret) {
+            surPret("Voix française prête (moteur : ${nomMoteur()})")
+        } else {
+            surErreur("Voix française absente sur le moteur ${nomMoteur()} : touchez « Choisir / installer la voix française ».")
         }
     }
 
-    fun parler(texte: String) {
+    private fun nomMoteur(): String = when {
+        moteur.contains("google") -> "Google"
+        moteur.contains("samsung") || moteur.contains("SMT") -> "Samsung"
+        moteur.isBlank() -> "inconnu"
+        else -> moteur
+    }
+
+    /** Dit le texte. [forcer] = même si la voix est coupée dans les réglages (bouton de test). */
+    fun parler(texte: String, forcer: Boolean = false) {
         val t = tts ?: return
-        if (!pret || !prefs.voix) return
+        if (!pret) return
+        if (!prefs.voix && !forcer) return
         // Si la voix prend du retard sur le film, on saute les phrases en attente.
-        if (enSynthese.size + aJouer.size >= 2) viderAttente()
+        if (enSynthese.size + aJouer.size + enDirect.size >= 2) viderAttente()
         val id = "phrase${compteur++}"
+        if (modeDirect) {
+            parlerDirect(texte, id)
+            return
+        }
         val f = File(dossier, "$id.wav")
-        enSynthese[id] = f
-        val r = t.synthesizeToFile(texte, Bundle(), f, id)
+        enSynthese[id] = Pair(f, texte)
+        val r = try {
+            t.synthesizeToFile(texte, Bundle(), f, id)
+        } catch (e: Exception) {
+            Log.w(TAG, "synthesizeToFile", e)
+            TextToSpeech.ERROR
+        }
         if (r != TextToSpeech.SUCCESS) {
             enSynthese.remove(id)
+            basculerDirect("synthèse en fichier refusée")
+            parlerDirect(texte, id)
             return
         }
         signalerDebut()
     }
 
-    private fun syntheseFinie(id: String?, ok: Boolean) {
+    private fun parlerDirect(texte: String, id: String) {
+        val t = tts ?: return
+        enDirect.add(id)
+        val r = t.speak(texte, TextToSpeech.QUEUE_ADD, null, id)
+        if (r != TextToSpeech.SUCCESS) {
+            enDirect.remove(id)
+            surErreur("La voix n'a pas pu parler (erreur du moteur ${nomMoteur()}).")
+            return
+        }
+        signalerDebut()
+    }
+
+    private fun basculerDirect(raison: String) {
+        if (!modeDirect) {
+            Log.w(TAG, "Passage en lecture directe : $raison")
+            modeDirect = true
+        }
+    }
+
+    private fun termine(id: String?, ok: Boolean, arretVolontaire: Boolean = false) {
         if (id == null) return
-        val f = enSynthese.remove(id)
-        if (f == null) {
+        if (enDirect.remove(id)) {
+            if (!ok && !arretVolontaire) surErreur("Le moteur de voix ${nomMoteur()} a signalé une erreur.")
+            verifierFin()
+            return
+        }
+        val entree = enSynthese.remove(id)
+        if (entree == null) {
             File(dossier, "$id.wav").delete() // phrase sautée entre-temps
             return
         }
+        val (f, texte) = entree
         if (!ok || !f.exists() || f.length() < 100) {
             f.delete()
-            verifierFin()
+            if (!arretVolontaire) {
+                basculerDirect("fichier de voix vide")
+                parlerDirect(texte, id)
+            } else {
+                verifierFin()
+            }
             return
         }
         aJouer.addLast(f)
@@ -130,6 +204,7 @@ class VoixFrancaise(
             mp.setAudioAttributes(attributs)
             mp.setDataSource(f.absolutePath)
             mp.prepare()
+            mp.setVolume(1f, 1f)
             amplificateur = try {
                 LoudnessEnhancer(mp.audioSessionId).also {
                     it.setTargetGain(prefs.forceVoix * 100)
@@ -140,16 +215,18 @@ class VoixFrancaise(
                 null
             }
             mp.setOnCompletionListener { finLecture(f) }
-            mp.setOnErrorListener { _, _, _ ->
+            mp.setOnErrorListener { _, quoi, extra ->
+                Log.w(TAG, "MediaPlayer erreur $quoi/$extra")
                 finLecture(f)
                 true
             }
             lecteur = mp
             mp.start()
         } catch (e: Exception) {
-            Log.w(TAG, "lecture", e)
+            Log.w(TAG, "lecture du fichier de voix", e)
             f.delete()
             libererLecteur()
+            basculerDirect("lecture du fichier impossible")
             jouerSuivant()
         }
     }
@@ -174,10 +251,11 @@ class VoixFrancaise(
     }
 
     private fun viderAttente() {
-        if (enSynthese.isNotEmpty()) {
+        if (enSynthese.isNotEmpty() || enDirect.isNotEmpty()) {
             tts?.stop()
-            enSynthese.values.forEach { it.delete() }
+            enSynthese.values.forEach { it.first.delete() }
             enSynthese.clear()
+            enDirect.clear()
         }
         aJouer.forEach { it.delete() }
         aJouer.clear()
@@ -191,7 +269,7 @@ class VoixFrancaise(
     }
 
     private fun verifierFin() {
-        if (parle && lecteur == null && aJouer.isEmpty() && enSynthese.isEmpty()) {
+        if (parle && lecteur == null && aJouer.isEmpty() && enSynthese.isEmpty() && enDirect.isEmpty()) {
             parle = false
             surFin()
         }

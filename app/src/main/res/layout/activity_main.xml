@@ -217,6 +217,20 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="Choisir / installer la voix française" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnTesterVoix"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="🔊  Tester la voix française" />
+
+                <TextView
+                    android:id="@+id/txtTestVoix"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:textSize="14sp" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 

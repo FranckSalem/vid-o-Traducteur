@@ -31,6 +31,10 @@ import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
 
+    companion object {
+        private const val PHRASE_TEST = "Bonjour ! La voix française de Vidéo Traducteur fonctionne."
+    }
+
     private lateinit var prefs: Prefs
     private lateinit var btnDemarrer: MaterialButton
     private lateinit var txtEtat: TextView
@@ -39,6 +43,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var progression: LinearProgressIndicator
     private lateinit var btnTelecharger: MaterialButton
 
+    private var voixTest: VoixFrancaise? = null
     private var traductionPrete = false
     private var telechargementEnCours = false
     private var demarrerApresPreparation = false
@@ -174,6 +179,25 @@ class MainActivity : AppCompatActivity() {
             lblDebit.text = "Vitesse de la voix : ${formatDebit(d)}"
         }
 
+        val txtTestVoix: TextView = findViewById(R.id.txtTestVoix)
+        findViewById<MaterialButton>(R.id.btnTesterVoix).setOnClickListener {
+            val existante = voixTest
+            if (existante != null) {
+                txtTestVoix.text = "Écoutez… (montez le volume du téléphone si vous n'entendez rien)"
+                existante.parler(PHRASE_TEST, forcer = true)
+                return@setOnClickListener
+            }
+            txtTestVoix.text = "Préparation de la voix…"
+            voixTest = VoixFrancaise(
+                this, prefs,
+                surErreur = { msg -> txtTestVoix.text = "⚠️ $msg" },
+                surPret = { msg ->
+                    txtTestVoix.text = "✅ $msg. Écoutez… (montez le volume si vous n'entendez rien)"
+                    voixTest?.parler(PHRASE_TEST, forcer = true)
+                },
+            ).also { it.demarrer() }
+        }
+
         findViewById<MaterialButton>(R.id.btnReglagesVoix).setOnClickListener {
             try {
                 startActivity(Intent("com.android.settings.TTS_SETTINGS"))
@@ -181,6 +205,12 @@ class MainActivity : AppCompatActivity() {
                 startActivity(Intent(Settings.ACTION_SETTINGS))
             }
         }
+    }
+
+    override fun onDestroy() {
+        voixTest?.fermer()
+        voixTest = null
+        super.onDestroy()
     }
 
     override fun onResume() {

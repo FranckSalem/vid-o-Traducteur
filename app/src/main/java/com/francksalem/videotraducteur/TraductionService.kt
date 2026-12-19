@@ -21,6 +21,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import android.widget.Toast
@@ -190,7 +191,10 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
                 voixEnCours = false
                 appliquerModeVideo()
             },
-            surErreur = { toast(it) },
+            surErreur = { msg ->
+                overlay?.alerteVoix("🔇 $msg")
+                toast(msg)
+            },
         ).also { it.demarrer() }
         prefs.sp.registerOnSharedPreferenceChangeListener(this)
         appliquerModeVideo()
@@ -233,7 +237,7 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
         val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
             .setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
             )
@@ -258,6 +262,7 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
             .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
             .addMatchingUsage(AudioAttributes.USAGE_GAME)
             .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+            .excludeUid(Process.myUid()) // ne jamais réécouter notre propre voix française
             .build()
         for (frequence in intArrayOf(16000, 48000, 44100)) {
             try {

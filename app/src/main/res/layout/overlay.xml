@@ -49,6 +49,15 @@
         </LinearLayout>
 
         <TextView
+            android:id="@+id/txtAlerteVoix"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingEnd="10dp"
+            android:textColor="#FFFF8A80"
+            android:textSize="13sp"
+            android:visibility="gone" />
+
+        <TextView
             android:id="@+id/txtStatut"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
