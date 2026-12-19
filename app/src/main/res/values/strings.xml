@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Vidéo Traducteur</string>
+    <string name="mode_emploi">1. Appuyez sur « Démarrer la traduction » et acceptez les autorisations (la première fois seulement).\n\n2. Quand Android demande de « commencer l\'enregistrement ou la diffusion », choisissez « Tout l\'écran » puis « Commencer ». Rien n\'est enregistré : l\'application écoute seulement le son de la vidéo.\n\n3. Ouvrez votre vidéo en anglais (YouTube, Facebook, navigateur, fichier…). La traduction apparaît dans le bandeau flottant ; faites-le glisser vers le haut ou le bas.\n\n4. 🔊 active ou coupe la voix française ; ✕ arrête la traduction.\n\nBon à savoir : après le téléchargement des modèles, tout fonctionne sans internet. Le texte en jaune est la phrase en cours ; il se corrige quand la phrase est finie. Netflix, Prime Video et quelques autres applis bloquent la capture du son. C\'est une traduction automatique : correcte, mais pas parfaite.</string>
+</resources>

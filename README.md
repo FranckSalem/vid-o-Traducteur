@@ -1,0 +1,64 @@
+# Vidéo Traducteur
+
+Application Android qui **écoute le son d'une vidéo en anglais** qui joue sur le téléphone,
+**la traduit en français en direct** dans une fenêtre flottante (bandeau de sous-titres)
+et peut **la lire à voix haute** en français.
+
+Fonctionne avec YouTube, Facebook, le navigateur, les fichiers vidéo… sans internet une fois
+les modèles téléchargés.
+
+## Installer
+
+1. Ouvrez l'onglet **Releases** du dépôt (version « derniere-version ») depuis le téléphone.
+2. Téléchargez `VideoTraducteur.apk` et installez-le (autorisez « sources inconnues » si demandé).
+3. Les versions suivantes s'installent par-dessus, sans désinstaller.
+
+Android 10 ou plus récent est nécessaire (Android 10 est le premier à permettre de capter le son
+des autres applications).
+
+## Utiliser
+
+1. Ouvrez l'application et appuyez sur **Démarrer la traduction**. Elle vous guide :
+   - autoriser l'affichage par-dessus les autres applis ;
+   - autoriser l'accès audio (Android l'appelle « Micro », mais le micro n'est pas utilisé) ;
+   - télécharger les modèles une seule fois (≈ 70 Mo) ;
+   - accepter « Commencer l'enregistrement ou la diffusion » → **Tout l'écran** → **Commencer**.
+2. Ouvrez votre vidéo en anglais. La traduction s'affiche dans le bandeau :
+   - texte **jaune** = phrase en cours (provisoire), texte **blanc** = phrase terminée ;
+   - faites glisser le bandeau vers le haut ou le bas ;
+   - 🔊 active ou coupe la voix française, ✕ arrête tout.
+
+## Comment ça marche
+
+| Étape | Technique | Internet ? |
+|---|---|---|
+| Capter le son de la vidéo | `MediaProjection` + `AudioPlaybackCaptureConfiguration` (Android 10+) | non |
+| Reconnaître l'anglais | [Vosk](https://alphacephei.com/vosk/) (modèle `small-en-us`, ≈ 40 Mo) | non |
+| Traduire en français | Google ML Kit Translation (sur le téléphone, ≈ 30 Mo) | non |
+| Afficher | Fenêtre flottante `TYPE_APPLICATION_OVERLAY` | non |
+| Lire à voix haute | Synthèse vocale Android (`TextToSpeech`, voix française) | non |
+
+La voix française est jouée comme « assistant », pas comme « média » : l'application ne la
+recapte donc pas (pas d'écho qui se retraduit).
+
+## Limites connues
+
+- Netflix, Prime Video et quelques applis protégées bloquent la capture du son : rien ne s'affiche.
+- C'est une traduction automatique : bonne pour suivre une vidéo, pas parfaite.
+- La voix française arrive avec 1 à 3 secondes de retard ; si elle prend trop de retard,
+  l'application saute les anciennes phrases pour rester proche de la vidéo.
+- Musique forte ou plusieurs personnes qui parlent en même temps = reconnaissance moins bonne.
+- Si la voix française est absente : bouton « Choisir / installer la voix française » dans l'appli.
+
+## Compiler
+
+Chaque `push` sur `main` lance **GitHub Actions** (`.github/workflows/build.yml`) qui compile
+l'APK et le publie dans Releases. Localement : `gradle assembleDebug` (Gradle 8.9, JDK 17,
+SDK Android 34).
+
+Code principal : `app/src/main/java/com/francksalem/videotraducteur/`
+
+- `MainActivity.kt` — écran d'accueil, autorisations, téléchargement des modèles, réglages
+- `TraductionService.kt` — capture du son, reconnaissance, traduction, voix
+- `Overlay.kt` — bandeau flottant déplaçable
+- `VoskModel.kt` — téléchargement et installation du modèle anglais

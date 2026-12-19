@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.VideoTraducteur" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/bleu</item>
+        <item name="colorOnPrimary">#FFFFFFFF</item>
+        <item name="colorSecondary">@color/ambre</item>
+        <item name="android:statusBarColor">@color/bleu</item>
+    </style>
+</resources>
