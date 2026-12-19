@@ -38,6 +38,15 @@ des autres applications).
 | Afficher | Fenêtre flottante `TYPE_APPLICATION_OVERLAY` | non |
 | Lire à voix haute | Synthèse vocale Android (`TextToSpeech`, voix française) | non |
 
+## Mode doublage (par défaut)
+
+- Le son du film est **baissé en permanence** (atténuation automatique d'Android) ; si la lecture
+  est relancée, l'application le rebaisse.
+- La voix française est **renforcée** (réglage « Force de la voix française », 0 à +15 dB).
+- Le son capté pour la reconnaissance est **rehaussé automatiquement** (jusqu'à ×10), donc
+  l'anglais reste bien reconnu même avec le film bas.
+- Autres choix : « Bas seulement quand la voix parle » ou « Normal ».
+
 La voix française est jouée comme « assistant », pas comme « média » : l'application ne la
 recapte donc pas (pas d'écho qui se retraduit).
 
@@ -62,3 +71,4 @@ Code principal : `app/src/main/java/com/francksalem/videotraducteur/`
 - `TraductionService.kt` — capture du son, reconnaissance, traduction, voix
 - `Overlay.kt` — bandeau flottant déplaçable
 - `VoskModel.kt` — téléchargement et installation du modèle anglais
+- `VoixFrancaise.kt` — voix française renforcée (synthèse en fichier + amplificateur)

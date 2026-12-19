@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.View
+import android.widget.RadioGroup
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -125,9 +126,32 @@ class MainActivity : AppCompatActivity() {
         swAnglais.isChecked = prefs.anglais
         swAnglais.setOnCheckedChangeListener { _, coche -> prefs.anglais = coche }
 
-        val swBaisser: MaterialSwitch = findViewById(R.id.swBaisser)
-        swBaisser.isChecked = prefs.baisserVideo
-        swBaisser.setOnCheckedChangeListener { _, coche -> prefs.baisserVideo = coche }
+        val grpVideo: RadioGroup = findViewById(R.id.grpVideo)
+        grpVideo.check(
+            when (prefs.modeVideo) {
+                Prefs.VIDEO_NORMAL -> R.id.rbNormal
+                Prefs.VIDEO_BAS_PENDANT_VOIX -> R.id.rbBasPendantVoix
+                else -> R.id.rbToujoursBas
+            }
+        )
+        grpVideo.setOnCheckedChangeListener { _, id ->
+            prefs.modeVideo = when (id) {
+                R.id.rbNormal -> Prefs.VIDEO_NORMAL
+                R.id.rbBasPendantVoix -> Prefs.VIDEO_BAS_PENDANT_VOIX
+                else -> Prefs.VIDEO_TOUJOURS_BAS
+            }
+        }
+
+        val lblForce: TextView = findViewById(R.id.lblForce)
+        val slForce: Slider = findViewById(R.id.slForce)
+        val force = prefs.forceVoix.coerceIn(0, 15)
+        slForce.value = force.toFloat()
+        lblForce.text = libelleForce(force)
+        slForce.addOnChangeListener { _, valeur, _ ->
+            val f = valeur.roundToInt()
+            prefs.forceVoix = f
+            lblForce.text = libelleForce(f)
+        }
 
         val lblTaille: TextView = findViewById(R.id.lblTaille)
         val slTaille: Slider = findViewById(R.id.slTaille)
@@ -164,6 +188,9 @@ class MainActivity : AppCompatActivity() {
         verifierTraduction()
         majEtat()
     }
+
+    private fun libelleForce(db: Int): String =
+        if (db == 0) "Force de la voix française : normale" else "Force de la voix française : +$db dB"
 
     private fun formatDebit(dixiemes: Int): String =
         String.format(Locale.FRANCE, "%.1f×", dixiemes / 10f)

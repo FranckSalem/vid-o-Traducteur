@@ -17,12 +17,11 @@ import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
@@ -37,14 +36,15 @@ import org.vosk.LibVosk
 import org.vosk.LogLevel
 import org.vosk.Model
 import org.vosk.Recognizer
-import java.util.Collections
-import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
 
 /**
  * Cœur de l'application :
  * son de la vidéo (capture interne) → reconnaissance anglaise (Vosk)
- * → traduction française (ML Kit) → fenêtre flottante + voix française.
+ * → traduction française (ML Kit) → fenêtre flottante + voix française renforcée.
+ *
+ * Mode doublage : le film est baissé en permanence (atténuation Android),
+ * et le son capté est rehaussé automatiquement pour que la reconnaissance reste bonne.
  */
 class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeListener {
 
@@ -67,8 +67,7 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
 
     private var projection: MediaProjection? = null
     private var overlay: Overlay? = null
-    private var tts: TextToSpeech? = null
-    private var ttsPret = false
+    private var voix: VoixFrancaise? = null
     private var traducteur: Translator? = null
     private var threadAudio: Thread? = null
     @Volatile
@@ -82,10 +81,15 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
     private var dernierePartielle = 0L
     private var generation = 0
 
-    // Voix
-    private val enAttente: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
-    private var compteur = 0
+    // Son du film (atténuation)
     private var focus: AudioFocusRequest? = null
+    private var voixEnCours = false
+    private var pertesFocus = 0
+    private var debutPertes = 0L
+
+    // Rehausse automatique du son capté (thread audio uniquement)
+    private var gain = 1f
+    private var crete = 0f
 
     private val remplissage = setOf("the", "a", "an", "uh", "um", "huh", "oh", "and", "but", "so", "i", "hmm", "mm", "yeah")
 
@@ -101,7 +105,6 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
             ACTION_STOP -> arreter()
             ACTION_START -> {
                 if (enMarche) {
-                    // Déjà actif : on confirme simplement le premier plan.
                     try {
                         ServiceCompat.startForeground(this, NOTIF_ID, notification(), typesPremierPlan())
                     } catch (_: Exception) {
@@ -122,7 +125,7 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
     }
 
     private fun typesPremierPlan(): Int =
-        if (android.os.Build.VERSION.SDK_INT >= 30) {
+        if (Build.VERSION.SDK_INT >= 30) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
         } else {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
@@ -177,10 +180,72 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
         }
 
         preparerTraducteur()
-        preparerVoix()
+        voix = VoixFrancaise(
+            this, prefs,
+            surDebut = {
+                voixEnCours = true
+                appliquerModeVideo()
+            },
+            surFin = {
+                voixEnCours = false
+                appliquerModeVideo()
+            },
+            surErreur = { toast(it) },
+        ).also { it.demarrer() }
         prefs.sp.registerOnSharedPreferenceChangeListener(this)
+        appliquerModeVideo()
 
         threadAudio = Thread({ boucleAudio(mp) }, "capture-audio").also { it.start() }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Son du film : baissé par l'atténuation automatique d'Android
+    // ---------------------------------------------------------------------------------------
+
+    private val ecouteurFocus = AudioManager.OnAudioFocusChangeListener { changement ->
+        if (changement == AudioManager.AUDIOFOCUS_LOSS) {
+            focus = null
+            // Le film a repris la main (lecture relancée…) : on le rebaisse.
+            if (enMarche && prefs.modeVideo == Prefs.VIDEO_TOUJOURS_BAS) {
+                val t = SystemClock.elapsedRealtime()
+                if (t - debutPertes > 30_000) {
+                    debutPertes = t
+                    pertesFocus = 0
+                }
+                pertesFocus++
+                if (pertesFocus <= 6) main.postDelayed({ if (enMarche) appliquerModeVideo() }, 400)
+            }
+        }
+    }
+
+    private fun appliquerModeVideo() {
+        val baisser = when (prefs.modeVideo) {
+            Prefs.VIDEO_TOUJOURS_BAS -> true
+            Prefs.VIDEO_BAS_PENDANT_VOIX -> voixEnCours
+            else -> false
+        }
+        if (baisser && enMarche) prendreFocus() else rendreFocus()
+    }
+
+    private fun prendreFocus() {
+        if (focus != null) return
+        val am = getSystemService(AudioManager::class.java) ?: return
+        val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            .setOnAudioFocusChangeListener(ecouteurFocus, main)
+            .build()
+        if (am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) focus = req
+    }
+
+    private fun rendreFocus() {
+        val f = focus ?: return
+        getSystemService(AudioManager::class.java)?.abandonAudioFocusRequest(f)
+        focus = null
     }
 
     // ---------------------------------------------------------------------------------------
@@ -262,6 +327,8 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
                     }
                 }
 
+                rehausser(tampon, n)
+
                 if (reco.acceptWaveForm(tampon, n)) {
                     val texte = lireTexte(reco.result, "text")
                     dernierPartiel = ""
@@ -276,7 +343,7 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
                         val tropLongue = mots >= 22 ||
                             (debutPhrase > 0 && maintenant - debutPhrase > 9_000 && mots >= 6)
                         if (tropLongue) {
-                            // Les vidéos parlent souvent sans pause : on coupe la phrase nous-mêmes.
+                            // Les films parlent souvent sans pause : on coupe la phrase nous-mêmes.
                             val texte = lireTexte(reco.finalResult, "text")
                             dernierPartiel = ""
                             debutPhrase = 0L
@@ -303,14 +370,43 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
         }
     }
 
+    private fun echantillon(b: ByteArray, i: Int): Int =
+        (b[i].toInt() and 0xFF) or (b[i + 1].toInt() shl 8)
+
     private fun contientDuSon(b: ByteArray, n: Int): Boolean {
         var i = 0
         while (i + 1 < n) {
-            val s = (b[i].toInt() and 0xFF) or (b[i + 1].toInt() shl 8)
+            val s = echantillon(b, i)
             if (s > 60 || s < -60) return true
             i += 2
         }
         return false
+    }
+
+    /**
+     * Rehausse automatique : le film baissé arrive faible, on le remonte
+     * (jusqu'à ×10) avant la reconnaissance, sans toucher à ce que vous entendez.
+     */
+    private fun rehausser(b: ByteArray, n: Int) {
+        var max = 0
+        var i = 0
+        while (i + 1 < n) {
+            val s = abs(echantillon(b, i))
+            if (s > max) max = s
+            i += 2
+        }
+        crete = if (max > crete) max.toFloat() else crete * 0.97f + max * 0.03f
+        if (crete < 250f) return // silence : on n'amplifie pas le souffle
+        val vise = (14000f / crete).coerceIn(1f, 10f)
+        gain = gain * 0.8f + vise * 0.2f
+        if (gain <= 1.05f) return
+        i = 0
+        while (i + 1 < n) {
+            val v = (echantillon(b, i) * gain).toInt().coerceIn(-32768, 32767)
+            b[i] = (v and 0xFF).toByte()
+            b[i + 1] = ((v shr 8) and 0xFF).toByte()
+            i += 2
+        }
     }
 
     private fun lireTexte(json: String, cle: String): String =
@@ -383,7 +479,7 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
             phrasesFr.addLast(fr)
             while (phrasesFr.size > 2) phrasesFr.removeFirst()
             rafraichir()
-            parler(fr)
+            voix?.parler(fr)
         }
     }
 
@@ -400,104 +496,23 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
     }
 
     // ---------------------------------------------------------------------------------------
-    // Voix française
-    // ---------------------------------------------------------------------------------------
-
-    private fun preparerVoix() {
-        tts = TextToSpeech(this) { statut -> configurerVoix(statut) }
-    }
-
-    private fun configurerVoix(statut: Int) {
-        val t = tts
-        if (statut != TextToSpeech.SUCCESS || t == null) {
-            toast("Synthèse vocale indisponible sur ce téléphone.")
-            return
-        }
-        run {
-            var r = t.setLanguage(Locale.FRANCE)
-            if (r < 0) r = t.setLanguage(Locale.FRENCH)
-            ttsPret = r >= 0
-            // USAGE_ASSISTANT : la voix française n'est PAS recaptée par l'application.
-            t.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build()
-            )
-            t.setSpeechRate(prefs.debit)
-            t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) {}
-                override fun onDone(utteranceId: String?) = finiDeParler(utteranceId)
-                @Deprecated("Deprecated in Java")
-                override fun onError(utteranceId: String?) = finiDeParler(utteranceId)
-                override fun onError(utteranceId: String?, errorCode: Int) = finiDeParler(utteranceId)
-                override fun onStop(utteranceId: String?, interrupted: Boolean) = finiDeParler(utteranceId)
-            })
-            if (!ttsPret) {
-                toast("Voix française absente : installez-la dans Paramètres › Synthèse vocale.")
-            }
-        }
-    }
-
-    private fun parler(fr: String) {
-        val t = tts ?: return
-        if (!prefs.voix || !ttsPret) return
-        val id = "phrase${compteur++}"
-        // Si la voix prend trop de retard sur la vidéo, on saute les anciennes phrases.
-        val mode = if (enAttente.size >= 2) {
-            enAttente.clear()
-            TextToSpeech.QUEUE_FLUSH
-        } else {
-            TextToSpeech.QUEUE_ADD
-        }
-        enAttente.add(id)
-        if (prefs.baisserVideo) prendreFocus()
-        t.speak(fr, mode, null, id)
-    }
-
-    private fun finiDeParler(id: String?) {
-        if (id != null) enAttente.remove(id)
-        if (enAttente.isEmpty()) main.post { if (enAttente.isEmpty()) rendreFocus() }
-    }
-
-    private fun prendreFocus() {
-        if (focus != null) return
-        val am = getSystemService(AudioManager::class.java) ?: return
-        val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build()
-            )
-            .build()
-        if (am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) focus = req
-    }
-
-    private fun rendreFocus() {
-        val f = focus ?: return
-        getSystemService(AudioManager::class.java)?.abandonAudioFocusRequest(f)
-        focus = null
-    }
-
-    // ---------------------------------------------------------------------------------------
     // Réglages modifiés pendant la traduction
     // ---------------------------------------------------------------------------------------
 
     override fun onSharedPreferenceChanged(sp: SharedPreferences?, key: String?) {
         when (key) {
-            Prefs.K_DEBIT -> tts?.setSpeechRate(prefs.debit)
+            Prefs.K_DEBIT -> voix?.changerDebit()
+            Prefs.K_FORCE_VOIX -> voix?.changerForce()
             Prefs.K_TAILLE -> overlay?.appliquerTaille()
             Prefs.K_ANGLAIS -> overlay?.appliquerAnglais()
+            Prefs.K_MODE_VIDEO -> {
+                pertesFocus = 0
+                appliquerModeVideo()
+            }
             Prefs.K_VOIX -> {
                 overlay?.majBoutonVoix()
-                if (!prefs.voix) {
-                    tts?.stop()
-                    enAttente.clear()
-                    rendreFocus()
-                }
+                if (!prefs.voix) voix?.taire()
             }
-            Prefs.K_BAISSER -> if (!prefs.baisserVideo) rendreFocus()
         }
     }
 
@@ -528,9 +543,8 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
         projection = null
         overlay?.retirer()
         overlay = null
-        tts?.stop()
-        tts?.shutdown()
-        tts = null
+        voix?.fermer()
+        voix = null
         rendreFocus()
         traducteur?.close()
         traducteur = null

@@ -19,10 +19,15 @@ class Prefs(context: Context) {
         get() = sp.getBoolean(K_ANGLAIS, true)
         set(v) = sp.edit().putBoolean(K_ANGLAIS, v).apply()
 
-    /** Baisser le son de la vidéo pendant que la voix française parle. */
-    var baisserVideo: Boolean
-        get() = sp.getBoolean(K_BAISSER, false)
-        set(v) = sp.edit().putBoolean(K_BAISSER, v).apply()
+    /** Son de la vidéo : [VIDEO_TOUJOURS_BAS], [VIDEO_BAS_PENDANT_VOIX] ou [VIDEO_NORMAL]. */
+    var modeVideo: Int
+        get() = sp.getInt(K_MODE_VIDEO, VIDEO_TOUJOURS_BAS)
+        set(v) = sp.edit().putInt(K_MODE_VIDEO, v).apply()
+
+    /** Renfort de volume de la voix française, en dB (0 à 15). */
+    var forceVoix: Int
+        get() = sp.getInt(K_FORCE_VOIX, 8)
+        set(v) = sp.edit().putInt(K_FORCE_VOIX, v).apply()
 
     /** Taille du texte français (sp). */
     var taille: Float
@@ -45,9 +50,14 @@ class Prefs(context: Context) {
         set(v) = sp.edit().putBoolean(K_INFO_CAPTURE, v).apply()
 
     companion object {
+        const val VIDEO_TOUJOURS_BAS = 2
+        const val VIDEO_BAS_PENDANT_VOIX = 1
+        const val VIDEO_NORMAL = 0
+
         const val K_VOIX = "voix"
         const val K_ANGLAIS = "anglais"
-        const val K_BAISSER = "baisser_video"
+        const val K_MODE_VIDEO = "mode_video"
+        const val K_FORCE_VOIX = "force_voix"
         const val K_TAILLE = "taille"
         const val K_DEBIT = "debit"
         const val K_POS_Y = "position_y"
