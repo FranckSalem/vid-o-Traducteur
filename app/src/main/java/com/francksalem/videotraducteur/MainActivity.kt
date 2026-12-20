@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.speech.tts.TextToSpeech
 import android.view.View
 import android.widget.RadioGroup
 import android.widget.TextView
@@ -181,13 +182,10 @@ class MainActivity : AppCompatActivity() {
 
         val txtTestVoix: TextView = findViewById(R.id.txtTestVoix)
         findViewById<MaterialButton>(R.id.btnTesterVoix).setOnClickListener {
-            val existante = voixTest
-            if (existante != null) {
-                txtTestVoix.text = "Écoutez… (montez le volume du téléphone si vous n'entendez rien)"
-                existante.parler(PHRASE_TEST, forcer = true)
-                return@setOnClickListener
-            }
-            txtTestVoix.text = "Préparation de la voix…"
+            // On repart de zéro à chaque test (utile après avoir installé une voix).
+            voixTest?.fermer()
+            voixTest = null
+            txtTestVoix.text = "Recherche d'une voix française sur le téléphone…"
             voixTest = VoixFrancaise(
                 this, prefs,
                 surErreur = { msg -> txtTestVoix.text = "⚠️ $msg" },
@@ -199,10 +197,18 @@ class MainActivity : AppCompatActivity() {
         }
 
         findViewById<MaterialButton>(R.id.btnReglagesVoix).setOnClickListener {
-            try {
-                startActivity(Intent("com.android.settings.TTS_SETTINGS"))
-            } catch (_: Exception) {
-                startActivity(Intent(Settings.ACTION_SETTINGS))
+            val essais = listOf(
+                // Écran « Installer des données vocales » de Google : choisir Français (France)
+                Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA).setPackage("com.google.android.tts"),
+                Intent("com.android.settings.TTS_SETTINGS"),
+                Intent(Settings.ACTION_SETTINGS),
+            )
+            for (i in essais) {
+                try {
+                    startActivity(i)
+                    break
+                } catch (_: Exception) {
+                }
             }
         }
     }

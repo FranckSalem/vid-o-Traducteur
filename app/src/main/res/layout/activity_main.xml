@@ -216,7 +216,7 @@
                     style="@style/Widget.Material3.Button.TextButton"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Choisir / installer la voix française" />
+                    android:text="Installer / choisir la voix française" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnTesterVoix"

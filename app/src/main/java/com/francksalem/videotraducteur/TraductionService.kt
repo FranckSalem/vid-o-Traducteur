@@ -195,6 +195,7 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
                 overlay?.alerteVoix("🔇 $msg")
                 toast(msg)
             },
+            surPret = { overlay?.alerteVoix(null) },
         ).also { it.demarrer() }
         prefs.sp.registerOnSharedPreferenceChangeListener(this)
         appliquerModeVideo()
@@ -345,8 +346,9 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
                         if (dernierPartiel.isEmpty()) debutPhrase = maintenant
                         dernierPartiel = partiel
                         val mots = partiel.split(' ').count { it.isNotBlank() }
-                        val tropLongue = mots >= 22 ||
-                            (debutPhrase > 0 && maintenant - debutPhrase > 9_000 && mots >= 6)
+                        // Couper plus tôt = la voix française arrive plus vite.
+                        val tropLongue = mots >= 18 ||
+                            (debutPhrase > 0 && maintenant - debutPhrase > 7_000 && mots >= 5)
                         if (tropLongue) {
                             // Les films parlent souvent sans pause : on coupe la phrase nous-mêmes.
                             val texte = lireTexte(reco.finalResult, "text")
