@@ -16,7 +16,7 @@ class Prefs(context: Context) {
 
     /** Afficher aussi le texte anglais reconnu. */
     var anglais: Boolean
-        get() = sp.getBoolean(K_ANGLAIS, true)
+        get() = sp.getBoolean(K_ANGLAIS, false)
         set(v) = sp.edit().putBoolean(K_ANGLAIS, v).apply()
 
     /** Son de la vidéo : [VIDEO_TOUJOURS_BAS], [VIDEO_BAS_PENDANT_VOIX] ou [VIDEO_NORMAL]. */
@@ -44,6 +44,39 @@ class Prefs(context: Context) {
         get() = sp.getInt(K_POS_Y, -1)
         set(v) = sp.edit().putInt(K_POS_Y, v).apply()
 
+    /** Traduction en ligne par l'IA (Gemini). */
+    var enLigne: Boolean
+        get() = sp.getBoolean(K_EN_LIGNE, false)
+        set(v) = sp.edit().putBoolean(K_EN_LIGNE, v).apply()
+
+    /** Clé API Gemini (gardée seulement sur le téléphone). */
+    var cleApi: String
+        get() = sp.getString(K_CLE, "") ?: ""
+        set(v) = sp.edit().putString(K_CLE, v).apply()
+
+    /** Dernier modèle IA qui a fonctionné. */
+    var modele: String
+        get() = sp.getString(K_MODELE, "") ?: ""
+        set(v) = sp.edit().putString(K_MODELE, v).apply()
+
+    /** Nombre maximum de lignes de sous-titres (1 à 4). */
+    var lignesMax: Int
+        get() = sp.getInt(K_LIGNES, 2)
+        set(v) = sp.edit().putInt(K_LIGNES, v).apply()
+
+    /** Opacité du fond des sous-titres, en % (0 à 95). */
+    var opacite: Int
+        get() = sp.getInt(K_OPACITE, 55)
+        set(v) = sp.edit().putInt(K_OPACITE, v).apply()
+
+    /** Position de la bulle réduite (-1 = par défaut). */
+    var bulleX: Int
+        get() = sp.getInt(K_BULLE_X, -1)
+        set(v) = sp.edit().putInt(K_BULLE_X, v).apply()
+    var bulleY: Int
+        get() = sp.getInt(K_BULLE_Y, -1)
+        set(v) = sp.edit().putInt(K_BULLE_Y, v).apply()
+
     /** L'explication de la fenêtre « Commencer l'enregistrement » a déjà été montrée. */
     var infoCaptureVue: Boolean
         get() = sp.getBoolean(K_INFO_CAPTURE, false)
@@ -62,5 +95,12 @@ class Prefs(context: Context) {
         const val K_DEBIT = "debit"
         const val K_POS_Y = "position_y"
         const val K_INFO_CAPTURE = "info_capture"
+        const val K_EN_LIGNE = "en_ligne"
+        const val K_CLE = "cle_api"
+        const val K_MODELE = "modele_ia"
+        const val K_LIGNES = "lignes_max"
+        const val K_OPACITE = "opacite"
+        const val K_BULLE_X = "bulle_x"
+        const val K_BULLE_Y = "bulle_y"
     }
 }

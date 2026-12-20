@@ -76,11 +76,14 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
     private var arretFait = false
 
     // Affichage
-    private val phrasesFr = ArrayDeque<String>()
-    private var partielFr = ""
     private var traductionPartielleEnCours = false
     private var dernierePartielle = 0L
     private var generation = 0
+    private var finaleVisibleJusqua = 0L
+
+    // Traduction en ligne (IA) : répliques précédentes pour garder le sens
+    private var enLigne: TraducteurEnLigne? = null
+    private val contexte = ArrayDeque<Pair<String, String>>()
 
     // Son du film (atténuation)
     private var focus: AudioFocusRequest? = null
@@ -437,9 +440,25 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
                 overlay?.statut("Modèle de traduction indisponible : ouvrez l'application pour le télécharger.")
             }
         }
+        enLigne = TraducteurEnLigne(prefs)
+        majPastille(null)
     }
 
-    private fun traduire(en: String, fin: (String?) -> Unit) {
+    private fun iaActive(): Boolean = prefs.enLigne && prefs.cleApi.isNotBlank()
+
+    /** Petit indicateur dans le bandeau : IA en ligne (vert) ou hors ligne (gris/orange). */
+    private fun majPastille(r: TraducteurEnLigne.Resultat?) {
+        val o = overlay ?: return
+        when {
+            !iaActive() -> o.pastille("Traduction hors ligne", 0xB3FFFFFF.toInt())
+            r == null || r.etat == TraducteurEnLigne.Etat.OK -> o.pastille("IA en ligne", 0xFF86EFAC.toInt())
+            r.etat == TraducteurEnLigne.Etat.IGNORE -> {}
+            else -> o.pastille("Hors ligne : " + TraducteurEnLigne.messageEtat(r), 0xFFFDBA74.toInt())
+        }
+    }
+
+    /** Traduction hors ligne (ML Kit), rapide, utilisée pour l'aperçu et en secours. */
+    private fun traduireHorsLigne(en: String, fin: (String?) -> Unit) {
         val tr = traducteur ?: return fin(null)
         tr.translate(en)
             .addOnSuccessListener { fin(it) }
@@ -452,21 +471,19 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
     private fun surPartiel(en: String) {
         if (!enMarche) return
         overlay?.anglais(en)
-        if (en.isBlank()) {
-            partielFr = ""
-            rafraichir()
-            return
-        }
+        if (en.isBlank()) return
         val t = SystemClock.elapsedRealtime()
+        if (t < finaleVisibleJusqua) return // laisser lire la phrase finale
         if (traductionPartielleEnCours || t - dernierePartielle < 700) return
         traductionPartielleEnCours = true
         dernierePartielle = t
         val gen = generation
-        traduire(en) { fr ->
+        traduireHorsLigne(en) { fr ->
             traductionPartielleEnCours = false
-            if (gen == generation && !fr.isNullOrBlank() && enMarche) {
-                partielFr = fr
-                rafraichir()
+            if (gen == generation && !fr.isNullOrBlank() && enMarche &&
+                SystemClock.elapsedRealtime() >= finaleVisibleJusqua
+            ) {
+                overlay?.sousTitre(fr, provisoire = true)
             }
         }
     }
@@ -474,20 +491,40 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
     private fun surPhraseFinale(brut: String) {
         if (!enMarche) return
         generation++
-        partielFr = ""
-        val en = nettoyer(brut)
-        if (en == null) {
-            rafraichir()
-            return
-        }
+        val en = nettoyer(brut) ?: return
         overlay?.anglais(en)
-        traduire(en) { fr ->
-            if (fr.isNullOrBlank() || !enMarche) return@traduire
-            phrasesFr.addLast(fr)
-            while (phrasesFr.size > 2) phrasesFr.removeFirst()
-            rafraichir()
-            voix?.parler(fr)
+        val mots = en.split(' ').size
+        val ia = enLigne
+        if (iaActive() && ia != null && mots >= 3) {
+            // Aperçu immédiat hors ligne, puis la version IA (fidèle au sens) remplace et parle.
+            traduireHorsLigne(en) { fr ->
+                if (!fr.isNullOrBlank() && enMarche) overlay?.sousTitre(fr, provisoire = true)
+            }
+            ia.traduire(en, contexte.toList()) { r ->
+                main.post {
+                    if (!enMarche) return@post
+                    majPastille(r)
+                    val fr = r.texte
+                    when {
+                        fr == "-" -> {}
+                        !fr.isNullOrBlank() -> publier(en, fr)
+                        else -> traduireHorsLigne(en) { secours -> publier(en, secours) }
+                    }
+                }
+            }
+        } else {
+            traduireHorsLigne(en) { fr -> publier(en, fr) }
         }
+    }
+
+    /** Phrase finale : affichée en blanc, gardée en contexte, puis dite par la voix. */
+    private fun publier(en: String, fr: String?) {
+        if (fr.isNullOrBlank() || !enMarche) return
+        contexte.addLast(en to fr)
+        while (contexte.size > 5) contexte.removeFirst()
+        finaleVisibleJusqua = SystemClock.elapsedRealtime() + 1_500
+        overlay?.sousTitre(fr, provisoire = false)
+        voix?.parler(fr)
     }
 
     /** Majuscule + point : la traduction est meilleure avec une vraie phrase. */
@@ -498,10 +535,6 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
         return phrase.replaceFirstChar { it.uppercase() } + "."
     }
 
-    private fun rafraichir() {
-        overlay?.francais(phrasesFr.toList(), partielFr)
-    }
-
     // ---------------------------------------------------------------------------------------
     // Réglages modifiés pendant la traduction
     // ---------------------------------------------------------------------------------------
@@ -510,8 +543,8 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
         when (key) {
             Prefs.K_DEBIT -> voix?.changerDebit()
             Prefs.K_FORCE_VOIX -> voix?.changerForce()
-            Prefs.K_TAILLE -> overlay?.appliquerTaille()
-            Prefs.K_ANGLAIS -> overlay?.appliquerAnglais()
+            Prefs.K_TAILLE, Prefs.K_ANGLAIS, Prefs.K_LIGNES, Prefs.K_OPACITE -> overlay?.appliquerReglages()
+            Prefs.K_EN_LIGNE, Prefs.K_CLE -> majPastille(null)
             Prefs.K_MODE_VIDEO -> {
                 pertesFocus = 0
                 appliquerModeVideo()
@@ -555,6 +588,8 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
         rendreFocus()
         traducteur?.close()
         traducteur = null
+        enLigne?.fermer()
+        enLigne = null
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }

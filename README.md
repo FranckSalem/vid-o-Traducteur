@@ -38,6 +38,22 @@ des autres applications).
 | Afficher | Fenêtre flottante `TYPE_APPLICATION_OVERLAY` | non |
 | Lire à voix haute | Synthèse vocale Android (`TextToSpeech`, voix française) | non |
 
+## Mode en ligne (IA)
+
+- Option « En ligne (IA) » : chaque réplique est traduite par **Gemini** avec les répliques
+  précédentes comme contexte → le sens, le ton et le tutoiement/vouvoiement sont gardés, et les
+  mots mal entendus par la reconnaissance sont corrigés.
+- Il faut une **clé API Gemini gratuite** (Google AI Studio : https://aistudio.google.com/apikey),
+  collée une fois dans l'application. La clé reste sur le téléphone.
+- Sans internet, quota atteint ou clé refusée : l'application repasse **automatiquement** en
+  traduction hors ligne, et l'indique dans le bandeau.
+
+## Bandeau de sous-titres
+
+- Compact : seulement la phrase en cours (1 à 4 lignes), fond réglable jusqu'à invisible.
+- Toucher le bandeau = afficher les boutons (voix, réduire, arrêter), cachés après 4 s.
+- « — » = réduire en **bulle** déplaçable ; toucher la bulle = rouvrir.
+
 ## Mode doublage (par défaut)
 
 - Le son du film est **baissé en permanence** (atténuation automatique d'Android) ; si la lecture
@@ -72,3 +88,4 @@ Code principal : `app/src/main/java/com/francksalem/videotraducteur/`
 - `Overlay.kt` — bandeau flottant déplaçable
 - `VoskModel.kt` — téléchargement et installation du modèle anglais
 - `VoixFrancaise.kt` — voix française renforcée (synthèse en fichier + amplificateur)
+- `TraducteurEnLigne.kt` — traduction IA en ligne (Gemini) avec contexte

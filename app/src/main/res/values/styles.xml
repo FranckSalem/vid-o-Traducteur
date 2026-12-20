@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Carte de section -->
+    <style name="Carte" parent="Widget.Material3.CardView.Filled">
+        <item name="cardCornerRadius">22dp</item>
+        <item name="contentPadding">18dp</item>
+        <item name="android:layout_marginTop">14dp</item>
+    </style>
+
+    <!-- Titre de section avec icône -->
+    <style name="TitreSection">
+        <item name="android:textSize">18sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textColor">?attr/colorOnSurface</item>
+        <item name="android:drawablePadding">10dp</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:drawableTint">?attr/colorPrimary</item>
+    </style>
+
+    <!-- Petit texte d'explication -->
+    <style name="TexteAide">
+        <item name="android:textSize">13sp</item>
+        <item name="android:textColor">?attr/colorOnSurfaceVariant</item>
+        <item name="android:lineSpacingExtra">2dp</item>
+    </style>
+
+    <!-- Libellé au-dessus d'un curseur -->
+    <style name="Libelle">
+        <item name="android:textSize">14sp</item>
+        <item name="android:textColor">?attr/colorOnSurface</item>
+        <item name="android:layout_marginTop">10dp</item>
+    </style>
+</resources>

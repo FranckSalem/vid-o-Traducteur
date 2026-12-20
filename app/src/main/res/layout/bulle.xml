@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Bulle réduite : on la déplace où l'on veut ; un appui rouvre les sous-titres. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:padding="4dp">
+
+    <FrameLayout
+        android:id="@+id/rond"
+        android:layout_width="54dp"
+        android:layout_height="54dp"
+        android:background="@drawable/fond_bulle"
+        android:elevation="6dp">
+
+        <ImageView
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:layout_gravity="center"
+            android:contentDescription="Ouvrir les sous-titres"
+            android:src="@drawable/ic_traduction"
+            android:tint="#FFFFFFFF" />
+    </FrameLayout>
+</FrameLayout>
