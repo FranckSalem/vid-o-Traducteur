@@ -38,6 +38,20 @@ des autres applications).
 | Afficher | Fenêtre flottante `TYPE_APPLICATION_OVERLAY` | non |
 | Lire à voix haute | Synthèse vocale Android (`TextToSpeech`, voix française) | non |
 
+## Version 3
+
+- **Doublage fort** (par défaut) : le volume média (le film) est baissé (10 % au départ, réglable),
+  la voix française passe par un canal indépendant (« alarme ») à volume fort. Le son capté pour la
+  traduction n'est pas touché par le volume du téléphone. Volumes remis à l'arrêt. Avec un casque ou
+  une enceinte Bluetooth, l'atténuation douce est utilisée.
+- **Conversations** : modèle Vosk des locuteurs (`vosk-model-spk-0.4`) → chaque personne a sa
+  couleur de sous-titre et sa voix (voix/hauteur différentes ; homme/femme détecté par l'IA en ligne).
+  En mode IA, chaque prise de parole part séparément pour garder « qui dit quoi ».
+- **Toutes les langues** : en ligne, l'IA écoute l'extrait sonore (AAC ≈ 32 kbit/s), détecte la
+  langue et traduit avec le contexte. Hors ligne : modèles Vosk + ML Kit pour anglais, espagnol,
+  portugais, allemand, italien, russe, chinois, japonais, coréen, hindi, turc, néerlandais, polonais,
+  ukrainien, vietnamien, persan, catalan. Arabe, swahili, lingala… : avec l'IA en ligne.
+
 ## Mode en ligne (IA)
 
 - Option « En ligne (IA) » : chaque réplique est traduite par **Gemini** avec les répliques
@@ -88,4 +102,5 @@ Code principal : `app/src/main/java/com/francksalem/videotraducteur/`
 - `Overlay.kt` — bandeau flottant déplaçable
 - `VoskModel.kt` — téléchargement et installation du modèle anglais
 - `VoixFrancaise.kt` — voix française renforcée (synthèse en fichier + amplificateur)
-- `TraducteurEnLigne.kt` — traduction IA en ligne (Gemini) avec contexte
+- `TraducteurEnLigne.kt` — IA en ligne (Gemini) : écoute le son, langue auto, contexte
+- `Langues.kt`, `Locuteurs.kt`, `EncodeurAudio.kt` — langues, personnes qui parlent, compression audio

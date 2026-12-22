@@ -24,6 +24,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.google.android.material.slider.Slider
+import com.google.android.material.textfield.MaterialAutoCompleteTextView
 import com.google.android.material.textfield.TextInputEditText
 import com.google.mlkit.common.model.RemoteModelManager
 import com.google.mlkit.nl.translate.TranslateLanguage
@@ -53,6 +54,7 @@ class MainActivity : AppCompatActivity() {
     private var voixTest: VoixFrancaise? = null
     private var testeurCle: TraducteurEnLigne? = null
     private var traductionPrete = false
+    private var locuteursEchec = false
     private var telechargementEnCours = false
     private var demarrerApresPreparation = false
 
@@ -156,14 +158,35 @@ class MainActivity : AppCompatActivity() {
 
         fun afficherMode(enLigne: Boolean) {
             zone.visibility = if (enLigne) View.VISIBLE else View.GONE
-            explication.text = if (enLigne) {
-                "L'IA Gemini traduit chaque réplique en tenant compte des répliques précédentes : " +
-                    "le sens et le ton sont gardés, et les mots mal entendus sont corrigés. " +
-                    "Il faut internet et une clé gratuite (une seule fois). Sans internet, " +
-                    "l'application repasse seule en hors ligne."
-            } else {
-                "Traduction sur le téléphone, sans internet. Rapide, mais plus « mot à mot »."
+            val l = Langues.parCode(prefs.langue)
+            explication.text = when {
+                enLigne ->
+                    "L'IA Gemini écoute directement le son du film : elle reconnaît la langue toute seule, " +
+                        "comprend mieux les paroles et traduit en gardant le sens de la conversation " +
+                        "(qui parle, tu/vous, ton). Il faut internet (≈ 15 Mo par heure de film) et une clé " +
+                        "gratuite. Sans internet, l'application repasse seule en hors ligne."
+                !l.horsLignePossible ->
+                    "⚠️ « ${l.nom} » demande le mode En ligne (IA). Hors ligne, l'application écoutera en anglais."
+                else ->
+                    "Traduction sur le téléphone, sans internet (${l.nom.lowercase()} → français). " +
+                        "Rapide, mais plus « mot à mot »."
             }
+        }
+
+        val choixLangue: MaterialAutoCompleteTextView = findViewById(R.id.choixLangue)
+        val noms = Langues.liste.map { it.nom }.toTypedArray()
+        choixLangue.setSimpleItems(noms)
+        choixLangue.setText(Langues.parCode(prefs.langue).nom, false)
+        choixLangue.setOnItemClickListener { _, _, position, _ ->
+            val l = Langues.liste[position]
+            prefs.langue = l.code
+            if (l.code == Langues.AUTO && !prefs.enLigne) {
+                prefs.enLigne = true
+                grp.check(R.id.btnEnLigne)
+            }
+            afficherMode(prefs.enLigne)
+            verifierTraduction()
+            majEtat()
         }
 
         grp.check(if (prefs.enLigne) R.id.btnEnLigne else R.id.btnHorsLigne)
@@ -220,6 +243,10 @@ class MainActivity : AppCompatActivity() {
         val swVoix: MaterialSwitch = findViewById(R.id.swVoix)
         swVoix.isChecked = prefs.voix
         swVoix.setOnCheckedChangeListener { _, coche -> prefs.voix = coche }
+
+        val swVoixPersonne: MaterialSwitch = findViewById(R.id.swVoixPersonne)
+        swVoixPersonne.isChecked = prefs.voixParPersonne
+        swVoixPersonne.setOnCheckedChangeListener { _, coche -> prefs.voixParPersonne = coche }
 
         val lblForce: TextView = findViewById(R.id.lblForce)
         val slForce: Slider = findViewById(R.id.slForce)
@@ -278,19 +305,46 @@ class MainActivity : AppCompatActivity() {
 
     private fun initSonFilm() {
         val grpVideo: RadioGroup = findViewById(R.id.grpVideo)
+        val zoneVolumes: View = findViewById(R.id.zoneVolumes)
         grpVideo.check(
             when (prefs.modeVideo) {
                 Prefs.VIDEO_NORMAL -> R.id.rbNormal
                 Prefs.VIDEO_BAS_PENDANT_VOIX -> R.id.rbBasPendantVoix
-                else -> R.id.rbToujoursBas
+                Prefs.VIDEO_TOUJOURS_BAS -> R.id.rbToujoursBas
+                else -> R.id.rbDoublageFort
             }
         )
+        zoneVolumes.visibility = if (prefs.modeVideo == Prefs.VIDEO_DOUBLAGE_FORT) View.VISIBLE else View.GONE
         grpVideo.setOnCheckedChangeListener { _, id ->
             prefs.modeVideo = when (id) {
                 R.id.rbNormal -> Prefs.VIDEO_NORMAL
                 R.id.rbBasPendantVoix -> Prefs.VIDEO_BAS_PENDANT_VOIX
-                else -> Prefs.VIDEO_TOUJOURS_BAS
+                R.id.rbToujoursBas -> Prefs.VIDEO_TOUJOURS_BAS
+                else -> Prefs.VIDEO_DOUBLAGE_FORT
             }
+            zoneVolumes.visibility = if (prefs.modeVideo == Prefs.VIDEO_DOUBLAGE_FORT) View.VISIBLE else View.GONE
+        }
+
+        val lblFilm: TextView = findViewById(R.id.lblVolumeFilm)
+        val slFilm: Slider = findViewById(R.id.slVolumeFilm)
+        val film = ((prefs.volumeFilm.coerceIn(5, 60) + 2) / 5) * 5
+        slFilm.value = film.toFloat()
+        lblFilm.text = "Volume du film : $film %"
+        slFilm.addOnChangeListener { _, valeur, _ ->
+            val v = valeur.roundToInt()
+            prefs.volumeFilm = v
+            lblFilm.text = "Volume du film : $v %"
+        }
+
+        val lblVoix: TextView = findViewById(R.id.lblVolumeVoix)
+        val slVoix: Slider = findViewById(R.id.slVolumeVoix)
+        val vx = ((prefs.volumeVoix.coerceIn(30, 100) + 2) / 5) * 5
+        slVoix.value = vx.toFloat()
+        lblVoix.text = "Volume de la voix française : $vx %"
+        slVoix.addOnChangeListener { _, valeur, _ ->
+            val v = valeur.roundToInt()
+            prefs.volumeVoix = v
+            lblVoix.text = "Volume de la voix française : $v %"
         }
     }
 
@@ -342,9 +396,27 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Si la traduction s'est arrêtée brutalement, on remet les volumes habituels.
+        if (!TraductionService.enMarche) TraductionService.restaurerVolumes(this, prefs)
         verifierTraduction()
         majEtat()
     }
+
+    /** Langue source de la traduction hors ligne pour la langue du film choisie. */
+    private fun sourceHorsLigne(): String {
+        val l = Langues.parCode(prefs.langue)
+        return if (l.horsLignePossible) l.mlkit ?: TranslateLanguage.ENGLISH else TranslateLanguage.ENGLISH
+    }
+
+    /** Modèles Vosk prêts pour la langue choisie ? */
+    private fun reconnaissancePrete(): Boolean {
+        val l = Langues.parCode(prefs.langue)
+        val anglais = VoskModel.estPret(this, "en")
+        val propre = !l.horsLignePossible || l.code == "en" || VoskModel.estPret(this, l.code)
+        return anglais && propre
+    }
+
+    private fun locuteursPrets(): Boolean = VoskModel.estPret(this, VoskModel.LOCUTEURS) || locuteursEchec
 
     private fun libelleForce(db: Int): String =
         if (db == 0) "Force de la voix : normale" else "Force de la voix : +$db dB"
@@ -363,27 +435,41 @@ class MainActivity : AppCompatActivity() {
             PackageManager.PERMISSION_GRANTED
 
     private fun verifierTraduction() {
-        RemoteModelManager.getInstance()
-            .isModelDownloaded(TranslateRemoteModel.Builder(TranslateLanguage.FRENCH).build())
-            .addOnSuccessListener { ok ->
-                traductionPrete = ok == true
-                majEtat()
+        val gestion = RemoteModelManager.getInstance()
+        val source = sourceHorsLigne()
+        gestion.isModelDownloaded(TranslateRemoteModel.Builder(TranslateLanguage.FRENCH).build())
+            .addOnSuccessListener { frOk ->
+                if (frOk != true || source == TranslateLanguage.ENGLISH) {
+                    traductionPrete = frOk == true
+                    majEtat()
+                } else {
+                    gestion.isModelDownloaded(TranslateRemoteModel.Builder(source).build())
+                        .addOnSuccessListener { srcOk ->
+                            traductionPrete = srcOk == true
+                            majEtat()
+                        }
+                }
             }
     }
 
     private fun majEtat() {
         val overlay = Settings.canDrawOverlays(this)
         val audio = aLAudio()
-        val vosk = VoskModel.estPret(this)
-        val toutPret = overlay && audio && vosk && traductionPrete
+        val vosk = reconnaissancePrete()
+        val personnes = locuteursPrets()
+        val modelesPrets = vosk && traductionPrete && personnes
+        val toutPret = overlay && audio && modelesPrets
+        val l = Langues.parCode(prefs.langue)
+        val nomReco = if (l.horsLignePossible) l.nom.lowercase() else "anglais (secours)"
 
         txtPermissions.text =
             "${coche(overlay)}  Sous-titres par-dessus les autres applis\n" +
                 "${coche(audio)}  Accès au son de la vidéo"
         txtModeles.text =
-            "${coche(vosk)}  Reconnaissance de l'anglais (≈ 40 Mo)\n" +
-                "${coche(traductionPrete)}  Traduction hors ligne (≈ 30 Mo)"
-        btnTelecharger.visibility = if (vosk && traductionPrete) View.GONE else View.VISIBLE
+            "${coche(vosk)}  Reconnaissance hors ligne : $nomReco\n" +
+                "${coche(personnes)}  Reconnaissance des personnes qui parlent (≈ 13 Mo)\n" +
+                "${coche(traductionPrete)}  Traduction hors ligne vers le français"
+        btnTelecharger.visibility = if (modelesPrets) View.GONE else View.VISIBLE
         // Quand tout est prêt, la carte « Préparation » disparaît pour alléger l'écran.
         cartePreparation.visibility = if (toutPret && !telechargementEnCours) View.GONE else View.VISIBLE
         btnTelecharger.isEnabled = !telechargementEnCours
@@ -439,7 +525,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        if (!VoskModel.estPret(this) || !traductionPrete) {
+        if (!reconnaissancePrete() || !traductionPrete || !locuteursPrets()) {
             telechargerModeles()
             return
         }
@@ -478,7 +564,7 @@ class MainActivity : AppCompatActivity() {
         btnDemarrer.postDelayed({ majEtat() }, 500)
     }
 
-    /** Télécharge les deux modèles hors ligne (une seule fois). */
+    /** Télécharge les modèles hors ligne qui manquent (une seule fois). */
     private fun telechargerModeles() {
         if (telechargementEnCours) return
         telechargementEnCours = true
@@ -487,7 +573,8 @@ class MainActivity : AppCompatActivity() {
         txtEtat.text = "Téléchargement des modèles… gardez l'application ouverte."
         majEtat()
 
-        var voskFini = VoskModel.estPret(this)
+        val l = Langues.parCode(prefs.langue)
+        var voskFini = false
         var tradFini = false
         var erreur: String? = null
 
@@ -495,6 +582,7 @@ class MainActivity : AppCompatActivity() {
             if (!voskFini || !tradFini) return
             telechargementEnCours = false
             progression.visibility = View.GONE
+            verifierTraduction()
             majEtat()
             val e = erreur
             if (e != null) {
@@ -509,9 +597,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        // Traduction hors ligne (ML Kit) : langue du film → français
         val tr = Translation.getClient(
             TranslatorOptions.Builder()
-                .setSourceLanguage(TranslateLanguage.ENGLISH)
+                .setSourceLanguage(sourceHorsLigne())
                 .setTargetLanguage(TranslateLanguage.FRENCH)
                 .build()
         )
@@ -527,32 +616,49 @@ class MainActivity : AppCompatActivity() {
             verifierFin()
         }
 
-        if (!voskFini) {
-            val appCtx = applicationContext
-            Thread {
-                var echec: String? = null
-                try {
-                    VoskModel.telecharger(appCtx) { p ->
-                        runOnUiThread {
-                            if (p < 0) {
-                                progression.isIndeterminate = true
-                                txtEtat.text = "Installation du modèle anglais…"
-                            } else {
-                                progression.isIndeterminate = false
-                                progression.setProgressCompat(p, true)
-                                txtEtat.text = "Téléchargement du modèle anglais : $p %"
-                            }
+        // Reconnaissance (Vosk) : anglais (secours), langue du film, personnes qui parlent
+        val appCtx = applicationContext
+        Thread {
+            var echec: String? = null
+            fun etape(nom: String, action: ((Int) -> Unit) -> Unit) {
+                action { p ->
+                    runOnUiThread {
+                        if (p < 0) {
+                            progression.isIndeterminate = true
+                            txtEtat.text = "Installation : $nom…"
+                        } else {
+                            progression.isIndeterminate = false
+                            progression.setProgressCompat(p, true)
+                            txtEtat.text = "Téléchargement : $nom ($p %)"
                         }
                     }
+                }
+            }
+            try {
+                if (!VoskModel.estPret(appCtx, "en")) {
+                    etape("reconnaissance anglaise") { VoskModel.telecharger(appCtx, Langues.anglais, it) }
+                }
+                if (l.horsLignePossible && l.code != "en" && !VoskModel.estPret(appCtx, l.code)) {
+                    etape("reconnaissance ${l.nom.lowercase()}") { VoskModel.telecharger(appCtx, l, it) }
+                }
+            } catch (e: Exception) {
+                echec = "Reconnaissance : ${e.message ?: e.javaClass.simpleName}"
+            }
+            var locEchec = false
+            if (echec == null && !VoskModel.estPret(appCtx, VoskModel.LOCUTEURS)) {
+                try {
+                    etape("reconnaissance des personnes") { VoskModel.telechargerLocuteurs(appCtx, it) }
                 } catch (e: Exception) {
-                    echec = "Modèle anglais : ${e.message ?: e.javaClass.simpleName}"
+                    // Pas bloquant : la traduction marche aussi sans.
+                    locEchec = true
                 }
-                runOnUiThread {
-                    echec?.let { erreur = (erreur?.let { a -> "$a\n" } ?: "") + it }
-                    voskFini = true
-                    verifierFin()
-                }
-            }.start()
-        }
+            }
+            runOnUiThread {
+                if (locEchec) locuteursEchec = true
+                echec?.let { erreur = (erreur?.let { a -> "$a\n" } ?: "") + it }
+                voskFini = true
+                verifierFin()
+            }
+        }.start()
     }
 }

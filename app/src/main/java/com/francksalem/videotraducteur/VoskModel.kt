@@ -11,38 +11,56 @@ import java.net.URL
 import java.util.zip.ZipInputStream
 
 /**
- * Modèle de reconnaissance vocale anglaise (Vosk, hors ligne, ≈ 40 Mo).
- * Téléchargé une seule fois puis gardé dans la mémoire de l'application.
+ * Modèles Vosk hors ligne, téléchargés une seule fois puis gardés dans l'application :
+ * un modèle de reconnaissance par langue (≈ 30 à 80 Mo) et le modèle qui distingue
+ * les personnes qui parlent (≈ 13 Mo).
  */
 object VoskModel {
 
-    private const val URL_MODELE =
-        "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"
+    private const val BASE = "https://alphacephei.com/vosk/models/"
 
-    private fun dossier(ctx: Context) = File(ctx.filesDir, "vosk-en")
-    private fun marqueur(ctx: Context) = File(dossier(ctx), "chemin.txt")
+    /** Identifiant du modèle qui reconnaît les personnes (locuteurs). */
+    const val LOCUTEURS = "spk"
+    private const val ZIP_LOCUTEURS = "vosk-model-spk-0.4"
 
-    fun estPret(ctx: Context): Boolean = chemin(ctx) != null
+    private fun dossier(ctx: Context, id: String) = File(ctx.filesDir, "vosk-$id")
+    private fun marqueur(ctx: Context, id: String) = File(dossier(ctx, id), "chemin.txt")
+
+    /** Modèle de reconnaissance prêt pour cette langue ? (défaut : anglais) */
+    fun estPret(ctx: Context, id: String = "en"): Boolean = chemin(ctx, id) != null
 
     /** Chemin du dossier du modèle, ou null s'il n'est pas installé. */
-    fun chemin(ctx: Context): String? {
-        val m = marqueur(ctx)
+    fun chemin(ctx: Context, id: String = "en"): String? {
+        val m = marqueur(ctx, id)
         if (!m.exists()) return null
         val p = m.readText().trim()
-        return if (File(p, "am").isDirectory) p else null
+        return if (estDossierModele(File(p))) p else null
     }
 
+    private fun estDossierModele(d: File): Boolean =
+        d.isDirectory && (File(d, "am").isDirectory || File(d, "mfcc.conf").isFile)
+
+    /** Télécharge le modèle de reconnaissance de la langue [langue]. Bloquant. */
+    fun telecharger(ctx: Context, langue: Langue, progression: (Int) -> Unit) {
+        val zip = langue.vosk ?: throw IOException("pas de modèle hors ligne pour ${langue.nom}")
+        telecharger(ctx, langue.code, zip, progression)
+    }
+
+    /** Télécharge le modèle des locuteurs. Bloquant. */
+    fun telechargerLocuteurs(ctx: Context, progression: (Int) -> Unit) =
+        telecharger(ctx, LOCUTEURS, ZIP_LOCUTEURS, progression)
+
     /**
-     * Télécharge et installe le modèle. Bloquant : à appeler hors du thread principal.
+     * Télécharge et installe un modèle. Bloquant : à appeler hors du thread principal.
      * [progression] reçoit 0..100 pendant le téléchargement, puis -1 pendant l'installation.
      */
-    fun telecharger(ctx: Context, progression: (Int) -> Unit) {
-        val dossier = dossier(ctx)
+    fun telecharger(ctx: Context, id: String, nomZip: String, progression: (Int) -> Unit) {
+        val dossier = dossier(ctx, id)
         dossier.deleteRecursively()
         dossier.mkdirs()
-        val zip = File(ctx.cacheDir, "modele-en.zip")
+        val zip = File(ctx.cacheDir, "modele-$id.zip")
 
-        var url = URL(URL_MODELE)
+        var url = URL("$BASE$nomZip.zip")
         var conn: HttpURLConnection
         var redirections = 0
         while (true) {
@@ -107,8 +125,8 @@ object VoskModel {
         }
         zip.delete()
 
-        val modele = dossier.walkTopDown().firstOrNull { it.isDirectory && File(it, "am").isDirectory }
+        val modele = dossier.walkTopDown().firstOrNull { estDossierModele(it) }
             ?: throw IOException("modèle introuvable dans l'archive")
-        marqueur(ctx).writeText(modele.absolutePath)
+        marqueur(ctx, id).writeText(modele.absolutePath)
     }
 }

@@ -14,14 +14,14 @@ class Prefs(context: Context) {
         get() = sp.getBoolean(K_VOIX, true)
         set(v) = sp.edit().putBoolean(K_VOIX, v).apply()
 
-    /** Afficher aussi le texte anglais reconnu. */
+    /** Afficher aussi le texte original (langue du film). */
     var anglais: Boolean
         get() = sp.getBoolean(K_ANGLAIS, false)
         set(v) = sp.edit().putBoolean(K_ANGLAIS, v).apply()
 
-    /** Son de la vidéo : [VIDEO_TOUJOURS_BAS], [VIDEO_BAS_PENDANT_VOIX] ou [VIDEO_NORMAL]. */
+    /** Son du film : [VIDEO_DOUBLAGE_FORT], [VIDEO_TOUJOURS_BAS], [VIDEO_BAS_PENDANT_VOIX] ou [VIDEO_NORMAL]. */
     var modeVideo: Int
-        get() = sp.getInt(K_MODE_VIDEO, VIDEO_TOUJOURS_BAS)
+        get() = sp.getInt(K_MODE_VIDEO, VIDEO_DOUBLAGE_FORT)
         set(v) = sp.edit().putInt(K_MODE_VIDEO, v).apply()
 
     /** Renfort de volume de la voix française, en dB (0 à 15). */
@@ -77,12 +77,41 @@ class Prefs(context: Context) {
         get() = sp.getInt(K_BULLE_Y, -1)
         set(v) = sp.edit().putInt(K_BULLE_Y, v).apply()
 
+    /** Langue du film (code, ou [Langues.AUTO] pour la détection automatique en ligne). */
+    var langue: String
+        get() = sp.getString(K_LANGUE, "en") ?: "en"
+        set(v) = sp.edit().putString(K_LANGUE, v).apply()
+
+    /** Doublage fort : volume du film pendant la traduction, en % du maximum. */
+    var volumeFilm: Int
+        get() = sp.getInt(K_VOLUME_FILM, 10)
+        set(v) = sp.edit().putInt(K_VOLUME_FILM, v).apply()
+
+    /** Doublage fort : volume de la voix française, en % du maximum. */
+    var volumeVoix: Int
+        get() = sp.getInt(K_VOLUME_VOIX, 100)
+        set(v) = sp.edit().putInt(K_VOLUME_VOIX, v).apply()
+
+    /** Une voix différente pour chaque personne qui parle. */
+    var voixParPersonne: Boolean
+        get() = sp.getBoolean(K_VOIX_PERSONNE, true)
+        set(v) = sp.edit().putBoolean(K_VOIX_PERSONNE, v).apply()
+
+    /** Volumes du téléphone à remettre après la traduction (-1 = rien à remettre). */
+    var volumeMediaAvant: Int
+        get() = sp.getInt(K_VOL_MEDIA_AVANT, -1)
+        set(v) = sp.edit().putInt(K_VOL_MEDIA_AVANT, v).apply()
+    var volumeAlarmeAvant: Int
+        get() = sp.getInt(K_VOL_ALARME_AVANT, -1)
+        set(v) = sp.edit().putInt(K_VOL_ALARME_AVANT, v).apply()
+
     /** L'explication de la fenêtre « Commencer l'enregistrement » a déjà été montrée. */
     var infoCaptureVue: Boolean
         get() = sp.getBoolean(K_INFO_CAPTURE, false)
         set(v) = sp.edit().putBoolean(K_INFO_CAPTURE, v).apply()
 
     companion object {
+        const val VIDEO_DOUBLAGE_FORT = 3
         const val VIDEO_TOUJOURS_BAS = 2
         const val VIDEO_BAS_PENDANT_VOIX = 1
         const val VIDEO_NORMAL = 0
@@ -102,5 +131,11 @@ class Prefs(context: Context) {
         const val K_OPACITE = "opacite"
         const val K_BULLE_X = "bulle_x"
         const val K_BULLE_Y = "bulle_y"
+        const val K_LANGUE = "langue_film"
+        const val K_VOLUME_FILM = "volume_film"
+        const val K_VOLUME_VOIX = "volume_voix"
+        const val K_VOIX_PERSONNE = "voix_par_personne"
+        const val K_VOL_MEDIA_AVANT = "vol_media_avant"
+        const val K_VOL_ALARME_AVANT = "vol_alarme_avant"
     }
 }

@@ -178,6 +178,21 @@
                     android:drawableStart="@drawable/ic_traduction"
                     android:text="Traduction" />
 
+                <com.google.android.material.textfield.TextInputLayout
+                    android:id="@+id/champLangue"
+                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:hint="Langue du film">
+
+                    <com.google.android.material.textfield.MaterialAutoCompleteTextView
+                        android:id="@+id/choixLangue"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="none" />
+                </com.google.android.material.textfield.TextInputLayout>
+
                 <com.google.android.material.button.MaterialButtonToggleGroup
                     android:id="@+id/grpTraduction"
                     android:layout_width="match_parent"
@@ -296,6 +311,18 @@
                     android:layout_marginTop="6dp"
                     android:text="Lire la traduction à voix haute" />
 
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/swVoixPersonne"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Une voix différente pour chaque personne" />
+
+                <TextView
+                    style="@style/TexteAide"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Dans une conversation, chaque personne a sa voix et sa couleur de sous-titre (blanc, bleu, vert, rose). En ligne, l'IA reconnaît aussi si c'est un homme ou une femme." />
+
                 <TextView
                     android:id="@+id/lblForce"
                     style="@style/Libelle"
@@ -381,10 +408,16 @@
                     android:layout_marginTop="6dp">
 
                     <RadioButton
+                        android:id="@+id/rbDoublageFort"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="Doublage fort : film très bas, voix forte (recommandé)" />
+
+                    <RadioButton
                         android:id="@+id/rbToujoursBas"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="Toujours bas : mode doublage (recommandé)" />
+                        android:text="Atténuation douce du film" />
 
                     <RadioButton
                         android:id="@+id/rbBasPendantVoix"
@@ -398,6 +431,53 @@
                         android:layout_height="wrap_content"
                         android:text="Normal" />
                 </RadioGroup>
+
+                <LinearLayout
+                    android:id="@+id/zoneVolumes"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/lblVolumeFilm"
+                        style="@style/Libelle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Volume du film" />
+
+                    <com.google.android.material.slider.Slider
+                        android:id="@+id/slVolumeFilm"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:stepSize="5"
+                        android:value="10"
+                        android:valueFrom="5"
+                        android:valueTo="60"
+                        app:labelBehavior="gone" />
+
+                    <TextView
+                        android:id="@+id/lblVolumeVoix"
+                        style="@style/Libelle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Volume de la voix française" />
+
+                    <com.google.android.material.slider.Slider
+                        android:id="@+id/slVolumeVoix"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:stepSize="5"
+                        android:value="100"
+                        android:valueFrom="30"
+                        android:valueTo="100"
+                        app:labelBehavior="gone" />
+
+                    <TextView
+                        style="@style/TexteAide"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="Pendant le film, les touches de volume règlent le film ; la voix française garde son propre volume. Vos volumes habituels reviennent à l'arrêt. Avec un casque ou une enceinte Bluetooth, l'atténuation douce est utilisée." />
+                </LinearLayout>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
@@ -431,7 +511,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
-                    android:text="Afficher aussi l'anglais" />
+                    android:text="Afficher aussi la langue d'origine" />
 
                 <TextView
                     android:id="@+id/lblTaille"

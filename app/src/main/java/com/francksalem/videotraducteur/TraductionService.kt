@@ -6,10 +6,13 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
@@ -37,15 +40,18 @@ import org.vosk.LibVosk
 import org.vosk.LogLevel
 import org.vosk.Model
 import org.vosk.Recognizer
+import org.vosk.SpeakerModel
+import java.io.ByteArrayOutputStream
 import kotlin.math.abs
 
 /**
  * Cœur de l'application :
- * son de la vidéo (capture interne) → reconnaissance anglaise (Vosk)
- * → traduction française (ML Kit) → fenêtre flottante + voix française renforcée.
+ * son du film (capture interne) → reconnaissance (Vosk, + qui parle)
+ * → traduction (IA en ligne qui écoute le son, ou ML Kit hors ligne)
+ * → sous-titres flottants + voix française.
  *
- * Mode doublage : le film est baissé en permanence (atténuation Android),
- * et le son capté est rehaussé automatiquement pour que la reconnaissance reste bonne.
+ * Doublage fort : le volume du film est baissé, la voix française passe par un canal
+ * indépendant et reste forte. Le son capté n'est pas touché par le volume du téléphone.
  */
 class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeListener {
 
@@ -61,7 +67,22 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
         @Volatile
         var enMarche = false
             private set
+
+        /** Remet les volumes du téléphone comme avant la traduction (s'il y a lieu). */
+        fun restaurerVolumes(ctx: Context, prefs: Prefs) {
+            val am = ctx.getSystemService(AudioManager::class.java) ?: return
+            try {
+                if (prefs.volumeMediaAvant >= 0) am.setStreamVolume(AudioManager.STREAM_MUSIC, prefs.volumeMediaAvant, 0)
+                if (prefs.volumeAlarmeAvant >= 0) am.setStreamVolume(AudioManager.STREAM_ALARM, prefs.volumeAlarmeAvant, 0)
+            } catch (e: Exception) {
+                Log.w(TAG, "restaurerVolumes", e)
+            }
+            prefs.volumeMediaAvant = -1
+            prefs.volumeAlarmeAvant = -1
+        }
     }
+
+    private class SousSegment(val fin: Int, val texte: String, val locuteur: Int)
 
     private lateinit var prefs: Prefs
     private val main = Handler(Looper.getMainLooper())
@@ -70,30 +91,37 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
     private var overlay: Overlay? = null
     private var voix: VoixFrancaise? = null
     private var traducteur: Translator? = null
+    private var enLigne: TraducteurEnLigne? = null
     private var threadAudio: Thread? = null
     @Volatile
     private var actif = false
     private var arretFait = false
+
+    // Langues
+    private var langue: Langue = Langues.anglais
+    private var langueVosk: Langue = Langues.anglais
+    @Volatile
+    private var iaAudio = false
+    private var derniereLangue: String? = null
 
     // Affichage
     private var traductionPartielleEnCours = false
     private var dernierePartielle = 0L
     private var generation = 0
     private var finaleVisibleJusqua = 0L
+    private val contexte = ArrayDeque<Replique>()
 
-    // Traduction en ligne (IA) : répliques précédentes pour garder le sens
-    private var enLigne: TraducteurEnLigne? = null
-    private val contexte = ArrayDeque<Pair<String, String>>()
-
-    // Son du film (atténuation)
+    // Son du film
     private var focus: AudioFocusRequest? = null
     private var voixEnCours = false
     private var pertesFocus = 0
     private var debutPertes = 0L
+    private var dernierCasque: Boolean? = null
 
-    // Rehausse automatique du son capté (thread audio uniquement)
+    // Thread audio uniquement
     private var gain = 1f
     private var crete = 0f
+    private val locuteurs = Locuteurs()
 
     private val remplissage = setOf("the", "a", "an", "uh", "um", "huh", "oh", "and", "but", "so", "i", "hmm", "mm", "yeah")
 
@@ -117,11 +145,7 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
                 }
                 val code = intent.getIntExtra(EXTRA_CODE, 0)
                 val data = IntentCompat.getParcelableExtra(intent, EXTRA_DATA, Intent::class.java)
-                if (data == null) {
-                    stopSelf()
-                } else {
-                    demarrer(code, data)
-                }
+                if (data == null) stopSelf() else demarrer(code, data)
             }
             else -> stopSelf()
         }
@@ -169,6 +193,11 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
         enMarche = true
         actif = true
 
+        // Langue du film et modèle de reconnaissance à utiliser
+        langue = Langues.parCode(prefs.langue)
+        langueVosk = if (langue.vosk != null && VoskModel.estPret(this, langue.code)) langue else Langues.anglais
+        iaAudio = iaActive()
+
         overlay = Overlay(
             this, prefs,
             onFermer = { arreter() },
@@ -176,12 +205,13 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
         ).also {
             try {
                 it.afficher()
-                it.statut("Chargement du modèle anglais…")
+                it.statut("Chargement de la reconnaissance (${langueVosk.nom.lowercase()})…")
             } catch (e: Exception) {
                 Log.e(TAG, "overlay", e)
                 toast("Autorisez l'affichage par-dessus les autres applis.")
             }
         }
+        verifierLangue()
 
         preparerTraducteur()
         voix = VoixFrancaise(
@@ -201,20 +231,40 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
             surPret = { overlay?.alerteVoix(null) },
         ).also { it.demarrer() }
         prefs.sp.registerOnSharedPreferenceChangeListener(this)
+        appliquerVolumes()
         appliquerModeVideo()
+        getSystemService(AudioManager::class.java)?.registerAudioDeviceCallback(ecouteurAppareils, main)
 
         threadAudio = Thread({ boucleAudio(mp) }, "capture-audio").also { it.start() }
     }
 
+    private fun iaActive(): Boolean = prefs.enLigne && prefs.cleApi.isNotBlank()
+
+    /** Prévient si la langue choisie demande l'IA en ligne et qu'elle n'est pas active. */
+    private fun verifierLangue() {
+        val o = overlay ?: return
+        val besoinIA = langue.code == Langues.AUTO || langue.vosk == null
+        o.alerteVoix(
+            when {
+                besoinIA && !iaAudio ->
+                    "⚠️ « ${langue.nom} » demande le mode En ligne (IA) avec une clé. En attendant : anglais."
+                langue.vosk != null && langueVosk.code != langue.code && !iaAudio ->
+                    "⚠️ Modèle ${langue.nom.lowercase()} pas encore téléchargé : ouvrez l'application. En attendant : anglais."
+                else -> null
+            }
+        )
+    }
+
     // ---------------------------------------------------------------------------------------
-    // Son du film : baissé par l'atténuation automatique d'Android
+    // Son du film
     // ---------------------------------------------------------------------------------------
 
     private val ecouteurFocus = AudioManager.OnAudioFocusChangeListener { changement ->
         if (changement == AudioManager.AUDIOFOCUS_LOSS) {
             focus = null
             // Le film a repris la main (lecture relancée…) : on le rebaisse.
-            if (enMarche && prefs.modeVideo == Prefs.VIDEO_TOUJOURS_BAS) {
+            val mode = prefs.modeVideo
+            if (enMarche && (mode == Prefs.VIDEO_TOUJOURS_BAS || mode == Prefs.VIDEO_DOUBLAGE_FORT)) {
                 val t = SystemClock.elapsedRealtime()
                 if (t - debutPertes > 30_000) {
                     debutPertes = t
@@ -226,9 +276,10 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
         }
     }
 
+    /** Atténuation d'Android (le film baisse quand on prend la « main » sur le son). */
     private fun appliquerModeVideo() {
         val baisser = when (prefs.modeVideo) {
-            Prefs.VIDEO_TOUJOURS_BAS -> true
+            Prefs.VIDEO_DOUBLAGE_FORT, Prefs.VIDEO_TOUJOURS_BAS -> true
             Prefs.VIDEO_BAS_PENDANT_VOIX -> voixEnCours
             else -> false
         }
@@ -256,8 +307,69 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
         focus = null
     }
 
+    /**
+     * Doublage fort : volume « média » (le film) très bas, voix française sur le canal
+     * « alarme » (indépendant) à volume fort. Avec un casque ou une enceinte Bluetooth,
+     * on reste sur l'atténuation simple (sinon la voix sortirait aussi du haut-parleur).
+     */
+    private fun appliquerVolumes() {
+        val am = getSystemService(AudioManager::class.java) ?: return
+        val casque = casqueBranche(am)
+        dernierCasque = casque
+        val fort = enMarche && prefs.modeVideo == Prefs.VIDEO_DOUBLAGE_FORT && !casque
+        if (fort) {
+            try {
+                if (prefs.volumeMediaAvant < 0) {
+                    prefs.volumeMediaAvant = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+                    prefs.volumeAlarmeAvant = am.getStreamVolume(AudioManager.STREAM_ALARM)
+                }
+                val maxM = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                val film = ((maxM * prefs.volumeFilm + 50) / 100).coerceIn(1, maxM)
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, film, 0)
+                val maxA = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+                val fortVoix = ((maxA * prefs.volumeVoix + 50) / 100).coerceIn(1, maxA)
+                am.setStreamVolume(AudioManager.STREAM_ALARM, fortVoix, 0)
+                voix?.canal = VoixFrancaise.CANAL_FORT
+            } catch (e: Exception) {
+                Log.w(TAG, "volumes", e)
+                voix?.canal = VoixFrancaise.CANAL_MEDIA
+            }
+        } else {
+            restaurerVolumes(this, prefs)
+            voix?.canal = VoixFrancaise.CANAL_MEDIA
+        }
+    }
+
+    private fun casqueBranche(am: AudioManager): Boolean {
+        val types = setOf(
+            AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+            AudioDeviceInfo.TYPE_USB_HEADSET,
+            26, // casque Bluetooth LE
+            27, // enceinte Bluetooth LE
+        )
+        return try {
+            am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { it.type in types }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private val ecouteurAppareils = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(ajoutes: Array<out AudioDeviceInfo>?) = verifierCasque()
+        override fun onAudioDevicesRemoved(retires: Array<out AudioDeviceInfo>?) = verifierCasque()
+    }
+
+    private fun verifierCasque() {
+        if (!enMarche) return
+        val am = getSystemService(AudioManager::class.java) ?: return
+        if (casqueBranche(am) != dernierCasque) appliquerVolumes()
+    }
+
     // ---------------------------------------------------------------------------------------
-    // Capture du son + reconnaissance anglaise (thread séparé)
+    // Capture du son + reconnaissance (thread séparé)
     // ---------------------------------------------------------------------------------------
 
     @SuppressLint("MissingPermission")
@@ -294,25 +406,80 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
 
     private fun boucleAudio(mp: MediaProjection) {
         var modele: Model? = null
+        var modeleLocuteurs: SpeakerModel? = null
         var reco: Recognizer? = null
         var enregistreur: AudioRecord? = null
         try {
             LibVosk.setLogLevel(LogLevel.WARNINGS)
-            val chemin = VoskModel.chemin(this)
-                ?: throw IllegalStateException("modèle anglais absent, téléchargez-le dans l'application")
+            val chemin = VoskModel.chemin(this, langueVosk.code) ?: VoskModel.chemin(this, "en")
+                ?: throw IllegalStateException("modèle de reconnaissance absent : ouvrez l'application pour le télécharger")
             modele = Model(chemin)
+            modeleLocuteurs = VoskModel.chemin(this, VoskModel.LOCUTEURS)?.let {
+                try {
+                    SpeakerModel(it)
+                } catch (e: Exception) {
+                    Log.w(TAG, "modèle des locuteurs", e)
+                    null
+                }
+            }
+            val avecLocuteurs = modeleLocuteurs != null
             enregistreur = creerEnregistreur(mp)
                 ?: throw IllegalStateException("capture du son impossible sur ce téléphone")
             val frequence = enregistreur.sampleRate
-            reco = Recognizer(modele, frequence.toFloat())
+            reco = if (modeleLocuteurs != null) {
+                Recognizer(modele, frequence.toFloat(), modeleLocuteurs)
+            } else {
+                Recognizer(modele, frequence.toFloat())
+            }
             enregistreur.startRecording()
-            main.post { overlay?.statut("🎧 En écoute… lancez votre vidéo en anglais") }
+            main.post { overlay?.statut("🎧 En écoute… lancez votre film") }
 
+            val parSeconde = frequence * 2
             val tampon = ByteArray(frequence / 10 * 2) // 100 ms de son
+            val segment = ByteArrayOutputStream()
+            val sous = ArrayList<SousSegment>()
+            var dernierFinal = 0L
             var dernierSon = SystemClock.elapsedRealtime()
             var silenceSignale = false
             var debutPhrase = 0L
             var dernierPartiel = ""
+            // Aperçu rapide hors ligne seulement si le modèle correspond à la langue du film.
+            val apercu = langue.code == langueVosk.code
+
+            /** Envoie à l'IA le début du segment (jusqu'à l'octet [jusqua]). */
+            fun envoyer(jusqua: Int) {
+                val octets = segment.toByteArray()
+                val n = jusqua.coerceIn(0, octets.size)
+                val pris = sous.filter { it.fin <= n }
+                val restants = sous.filter { it.fin > n }.map { SousSegment(it.fin - n, it.texte, it.locuteur) }
+                segment.reset()
+                if (n < octets.size) segment.write(octets, n, octets.size - n)
+                sous.clear()
+                sous.addAll(restants)
+                if (n < parSeconde * 6 / 10) return
+                val partie = octets.copyOfRange(0, n)
+                if (!aDeLaParole(partie)) return
+                val texte = pris.joinToString(" ") { it.texte }.trim()
+                val loc = pris.firstOrNull()?.locuteur ?: locuteurs.dernier
+                main.post { surSegmentAudio(partie, frequence, texte, loc) }
+            }
+
+            /** Fin d'une réplique détectée par Vosk. */
+            fun finVosk(json: String, ia: Boolean) {
+                val texte = lireTexte(json, "text")
+                val loc = if (avecLocuteurs) locuteurs.identifier(json) else 0
+                if (ia) {
+                    if (segment.size() == 0) return
+                    // Changement de personne : la réplique précédente part seule (conversation).
+                    if (sous.isNotEmpty() && loc != sous[0].locuteur) envoyer(sous.last().fin)
+                    sous.add(SousSegment(segment.size(), texte, loc))
+                    dernierFinal = SystemClock.elapsedRealtime()
+                    if (apercu && texte.isNotBlank()) main.post { apercuFinal(texte) }
+                    if (segment.size() >= parSeconde * 7 / 2) envoyer(segment.size())
+                } else if (texte.isNotBlank()) {
+                    main.post { surFinaleHorsLigne(texte, loc) }
+                }
+            }
 
             while (actif) {
                 val n = enregistreur.read(tampon, 0, tampon.size)
@@ -337,12 +504,13 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
                 }
 
                 rehausser(tampon, n)
+                val ia = iaAudio
+                if (ia) segment.write(tampon, 0, n)
 
                 if (reco.acceptWaveForm(tampon, n)) {
-                    val texte = lireTexte(reco.result, "text")
+                    finVosk(reco.result, ia)
                     dernierPartiel = ""
                     debutPhrase = 0L
-                    if (texte.isNotBlank()) main.post { surPhraseFinale(texte) }
                 } else {
                     val partiel = lireTexte(reco.partialResult, "partial")
                     if (partiel != dernierPartiel) {
@@ -353,15 +521,40 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
                         val tropLongue = mots >= 18 ||
                             (debutPhrase > 0 && maintenant - debutPhrase > 7_000 && mots >= 5)
                         if (tropLongue) {
-                            // Les films parlent souvent sans pause : on coupe la phrase nous-mêmes.
-                            val texte = lireTexte(reco.finalResult, "text")
+                            finVosk(reco.finalResult, ia)
                             dernierPartiel = ""
                             debutPhrase = 0L
-                            if (texte.isNotBlank()) main.post { surPhraseFinale(texte) }
-                        } else {
+                        } else if (apercu && partiel.isNotBlank()) {
                             main.post { surPartiel(partiel) }
                         }
                     }
+                }
+
+                if (ia) {
+                    val duree = segment.size().toFloat() / parSeconde
+                    when {
+                        // Petit silence après une réplique : on l'envoie.
+                        sous.isNotEmpty() && dernierPartiel.isEmpty() && maintenant - dernierFinal > 1_200 ->
+                            envoyer(segment.size())
+                        // Longue tirade : on coupe.
+                        duree >= 9f -> {
+                            if (dernierPartiel.isNotEmpty()) {
+                                finVosk(reco.finalResult, ia)
+                                dernierPartiel = ""
+                                debutPhrase = 0L
+                            }
+                            envoyer(segment.size())
+                        }
+                        // Seulement de la musique ou du silence : on ne garde que la dernière seconde.
+                        sous.isEmpty() && dernierPartiel.isEmpty() && duree > 5f -> {
+                            val o = segment.toByteArray()
+                            segment.reset()
+                            segment.write(o, o.size - parSeconde, parSeconde)
+                        }
+                    }
+                } else if (segment.size() > 0) {
+                    segment.reset()
+                    sous.clear()
                 }
             }
         } catch (e: InterruptedException) {
@@ -376,6 +569,7 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
             }
             enregistreur?.release()
             reco?.close()
+            modeleLocuteurs?.close()
             modele?.close()
         }
     }
@@ -391,6 +585,17 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
             i += 2
         }
         return false
+    }
+
+    /** Assez de son fort dans l'extrait pour qu'il contienne de la parole ? */
+    private fun aDeLaParole(b: ByteArray): Boolean {
+        var forts = 0
+        var i = 0
+        while (i + 1 < b.size) {
+            if (abs(echantillon(b, i)) > 2_500) forts++
+            i += 2
+        }
+        return forts > b.size / 2 / 200 // au moins 0,5 % d'échantillons forts
     }
 
     /**
@@ -431,36 +636,39 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
     // ---------------------------------------------------------------------------------------
 
     private fun preparerTraducteur() {
+        val source = langueVosk.mlkit ?: TranslateLanguage.ENGLISH
         val options = TranslatorOptions.Builder()
-            .setSourceLanguage(TranslateLanguage.ENGLISH)
+            .setSourceLanguage(source)
             .setTargetLanguage(TranslateLanguage.FRENCH)
             .build()
         traducteur = Translation.getClient(options).also { tr ->
             tr.downloadModelIfNeeded().addOnFailureListener {
-                overlay?.statut("Modèle de traduction indisponible : ouvrez l'application pour le télécharger.")
+                overlay?.statut("Traduction hors ligne indisponible : ouvrez l'application pour la télécharger.")
             }
         }
         enLigne = TraducteurEnLigne(prefs)
         majPastille(null)
     }
 
-    private fun iaActive(): Boolean = prefs.enLigne && prefs.cleApi.isNotBlank()
-
     /** Petit indicateur dans le bandeau : IA en ligne (vert) ou hors ligne (gris/orange). */
     private fun majPastille(r: TraducteurEnLigne.Resultat?) {
         val o = overlay ?: return
         when {
-            !iaActive() -> o.pastille("Traduction hors ligne", 0xB3FFFFFF.toInt())
-            r == null || r.etat == TraducteurEnLigne.Etat.OK -> o.pastille("IA en ligne", 0xFF86EFAC.toInt())
+            !iaAudio -> o.pastille("Hors ligne · ${langueVosk.nom.lowercase()}", 0xB3FFFFFF.toInt())
+            r == null -> o.pastille("IA en ligne", 0xFF86EFAC.toInt())
+            r.etat == TraducteurEnLigne.Etat.OK -> {
+                val l = Langues.nomDetecte(r.langue)
+                o.pastille(if (l.isBlank()) "IA en ligne" else "IA en ligne · $l", 0xFF86EFAC.toInt())
+            }
             r.etat == TraducteurEnLigne.Etat.IGNORE -> {}
-            else -> o.pastille("Hors ligne : " + TraducteurEnLigne.messageEtat(r), 0xFFFDBA74.toInt())
+            else -> o.pastille("Secours hors ligne : " + TraducteurEnLigne.messageEtat(r), 0xFFFDBA74.toInt())
         }
     }
 
-    /** Traduction hors ligne (ML Kit), rapide, utilisée pour l'aperçu et en secours. */
-    private fun traduireHorsLigne(en: String, fin: (String?) -> Unit) {
+    /** Traduction hors ligne (ML Kit), rapide : aperçu et secours. */
+    private fun traduireHorsLigne(texte: String, fin: (String?) -> Unit) {
         val tr = traducteur ?: return fin(null)
-        tr.translate(en)
+        tr.translate(texte)
             .addOnSuccessListener { fin(it) }
             .addOnFailureListener {
                 Log.w(TAG, "traduction", it)
@@ -468,17 +676,16 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
             }
     }
 
-    private fun surPartiel(en: String) {
+    private fun surPartiel(texte: String) {
         if (!enMarche) return
-        overlay?.anglais(en)
-        if (en.isBlank()) return
+        overlay?.anglais(texte)
         val t = SystemClock.elapsedRealtime()
-        if (t < finaleVisibleJusqua) return // laisser lire la phrase finale
+        if (t < finaleVisibleJusqua) return // laisser lire la phrase précédente
         if (traductionPartielleEnCours || t - dernierePartielle < 700) return
         traductionPartielleEnCours = true
         dernierePartielle = t
         val gen = generation
-        traduireHorsLigne(en) { fr ->
+        traduireHorsLigne(texte) { fr ->
             traductionPartielleEnCours = false
             if (gen == generation && !fr.isNullOrBlank() && enMarche &&
                 SystemClock.elapsedRealtime() >= finaleVisibleJusqua
@@ -488,49 +695,75 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
         }
     }
 
-    private fun surPhraseFinale(brut: String) {
+    /** Mode IA : la phrase reconnue hors ligne s'affiche en attendant la version IA. */
+    private fun apercuFinal(texte: String) {
         if (!enMarche) return
         generation++
-        val en = nettoyer(brut) ?: return
-        overlay?.anglais(en)
-        val mots = en.split(' ').size
-        val ia = enLigne
-        if (iaActive() && ia != null && mots >= 3) {
-            // Aperçu immédiat hors ligne, puis la version IA (fidèle au sens) remplace et parle.
-            traduireHorsLigne(en) { fr ->
-                if (!fr.isNullOrBlank() && enMarche) overlay?.sousTitre(fr, provisoire = true)
-            }
-            ia.traduire(en, contexte.toList()) { r ->
-                main.post {
-                    if (!enMarche) return@post
-                    majPastille(r)
-                    val fr = r.texte
-                    when {
-                        fr == "-" -> {}
-                        !fr.isNullOrBlank() -> publier(en, fr)
-                        else -> traduireHorsLigne(en) { secours -> publier(en, secours) }
-                    }
-                }
-            }
-        } else {
-            traduireHorsLigne(en) { fr -> publier(en, fr) }
+        val propre = nettoyer(texte) ?: return
+        traduireHorsLigne(propre) { fr ->
+            if (!fr.isNullOrBlank() && enMarche) overlay?.sousTitre(fr, provisoire = true)
         }
     }
 
-    /** Phrase finale : affichée en blanc, gardée en contexte, puis dite par la voix. */
-    private fun publier(en: String, fr: String?) {
-        if (fr.isNullOrBlank() || !enMarche) return
-        contexte.addLast(en to fr)
-        while (contexte.size > 5) contexte.removeFirst()
-        finaleVisibleJusqua = SystemClock.elapsedRealtime() + 1_500
-        overlay?.sousTitre(fr, provisoire = false)
-        voix?.parler(fr)
+    /** Mode hors ligne : réplique reconnue → traduction ML Kit → voix. */
+    private fun surFinaleHorsLigne(texte: String, locuteur: Int) {
+        if (!enMarche) return
+        generation++
+        val propre = nettoyer(texte) ?: return
+        traduireHorsLigne(propre) { fr -> publier(propre, fr, locuteur, null) }
     }
 
-    /** Majuscule + point : la traduction est meilleure avec une vraie phrase. */
+    /** Mode IA : l'extrait sonore part chez l'IA (langue détectée, sens gardé). */
+    private fun surSegmentAudio(pcm: ByteArray, frequence: Int, texteVosk: String, locuteur: Int) {
+        if (!enMarche) return
+        val ia = enLigne ?: return
+        val indice = if (langue.code == Langues.AUTO) null else langue.code
+        ia.traduireAudio(pcm, frequence, indice, contexte.toList(), locuteur) { r ->
+            main.post {
+                if (!enMarche) return@post
+                majPastille(r)
+                if (r.etat == TraducteurEnLigne.Etat.OK) {
+                    if (!r.langue.isNullOrBlank()) derniereLangue = r.langue
+                    val fr = r.texte.orEmpty().trim()
+                    if (fr.isEmpty() || fr == "-") return@post
+                    if (r.langue == "fr") {
+                        // On parle déjà français : sous-titre seulement, pas de doublage.
+                        overlay?.sousTitre(fr, provisoire = false, couleur = Locuteurs.couleur(locuteur))
+                        return@post
+                    }
+                    val original = r.original?.takeIf { it.isNotBlank() } ?: texteVosk
+                    publier(original, fr, locuteur, r.genre)
+                } else if (texteVosk.isNotBlank() && secoursPossible()) {
+                    surFinaleHorsLigne(texteVosk, locuteur)
+                }
+            }
+        }
+    }
+
+    /** Le texte reconnu hors ligne a-t-il un sens (bonne langue) pour servir de secours ? */
+    private fun secoursPossible(): Boolean = when {
+        langue.code == langueVosk.code -> true
+        langue.code == Langues.AUTO -> derniereLangue == null || derniereLangue == langueVosk.code
+        else -> false
+    }
+
+    /** Réplique finale : affichée (couleur de la personne), gardée en contexte, puis dite. */
+    private fun publier(original: String, fr: String?, locuteur: Int, genre: String?) {
+        if (fr.isNullOrBlank() || !enMarche) return
+        contexte.addLast(Replique(locuteur, original, fr))
+        while (contexte.size > 6) contexte.removeFirst()
+        finaleVisibleJusqua = SystemClock.elapsedRealtime() + 1_500
+        overlay?.anglais(original)
+        overlay?.sousTitre(fr, provisoire = false, couleur = Locuteurs.couleur(locuteur))
+        voix?.parler(fr, locuteur = locuteur, genre = genre)
+    }
+
+    /** Nettoyage de la phrase reconnue (majuscule, point ; mots parasites en anglais). */
     private fun nettoyer(texte: String): String? {
         val mots = texte.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
-        if (mots.isEmpty() || mots.all { it.lowercase() in remplissage }) return null
+        if (mots.isEmpty()) return null
+        if (langueVosk.code != "en") return mots.joinToString(" ")
+        if (mots.all { it.lowercase() in remplissage }) return null
         val phrase = mots.joinToString(" ").replace(Regex("\\bi\\b"), "I")
         return phrase.replaceFirstChar { it.uppercase() } + "."
     }
@@ -544,11 +777,17 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
             Prefs.K_DEBIT -> voix?.changerDebit()
             Prefs.K_FORCE_VOIX -> voix?.changerForce()
             Prefs.K_TAILLE, Prefs.K_ANGLAIS, Prefs.K_LIGNES, Prefs.K_OPACITE -> overlay?.appliquerReglages()
-            Prefs.K_EN_LIGNE, Prefs.K_CLE -> majPastille(null)
+            Prefs.K_EN_LIGNE, Prefs.K_CLE -> {
+                iaAudio = iaActive()
+                majPastille(null)
+                verifierLangue()
+            }
             Prefs.K_MODE_VIDEO -> {
                 pertesFocus = 0
+                appliquerVolumes()
                 appliquerModeVideo()
             }
+            Prefs.K_VOLUME_FILM, Prefs.K_VOLUME_VOIX -> appliquerVolumes()
             Prefs.K_VOIX -> {
                 overlay?.majBoutonVoix()
                 if (!prefs.voix) voix?.taire()
@@ -569,6 +808,10 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
             prefs.sp.unregisterOnSharedPreferenceChangeListener(this)
         } catch (_: Exception) {
         }
+        try {
+            getSystemService(AudioManager::class.java)?.unregisterAudioDeviceCallback(ecouteurAppareils)
+        } catch (_: Exception) {
+        }
         threadAudio?.let {
             try {
                 it.join(1500)
@@ -586,6 +829,7 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
         voix?.fermer()
         voix = null
         rendreFocus()
+        restaurerVolumes(this, prefs)
         traducteur?.close()
         traducteur = null
         enLigne?.fermer()
@@ -626,7 +870,7 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
         return NotificationCompat.Builder(this, CANAL)
             .setSmallIcon(R.drawable.ic_notif)
             .setContentTitle("Vidéo Traducteur est actif")
-            .setContentText("Anglais → français en direct")
+            .setContentText("Doublage français en direct")
             .setOngoing(true)
             .setContentIntent(ouvrir)
             .addAction(0, "Arrêter", stop)

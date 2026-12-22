@@ -82,6 +82,7 @@ class Overlay(
 
     private var texteActuel = ""
     private var provisoireActuel = false
+    private var couleurActuelle = 0xFFFFFFFF.toInt()
 
     fun afficher() {
         btnFermer.setOnClickListener { onFermer() }
@@ -160,11 +161,15 @@ class Overlay(
         txtEn.text = texte
     }
 
-    /** Affiche la phrase en cours ; [provisoire] = en cours d'écoute (jaune). */
-    fun sousTitre(texte: String, provisoire: Boolean) {
+    /**
+     * Affiche la phrase en cours ; [provisoire] = en cours d'écoute (jaune) ;
+     * [couleur] = couleur de la personne qui parle (conversation).
+     */
+    fun sousTitre(texte: String, provisoire: Boolean, couleur: Int = 0xFFFFFFFF.toInt()) {
         texteActuel = texte
         provisoireActuel = provisoire
-        txtFr.setTextColor(if (provisoire) 0xFFFFE082.toInt() else 0xFFFFFFFF.toInt())
+        couleurActuelle = couleur
+        txtFr.setTextColor(if (provisoire) 0xFFFFE082.toInt() else couleur)
         // Phrase en cours trop longue : on montre la fin (les derniers mots entendus).
         txtFr.text = if (provisoire) finVisible(texte) else texte
         if (texte.isNotBlank()) statut(null)
@@ -187,7 +192,7 @@ class Overlay(
         txtFr.maxLines = prefs.lignesMax.coerceIn(1, 4)
         txtEn.visibility = if (prefs.anglais) View.VISIBLE else View.GONE
         carte.background.mutate().alpha = (prefs.opacite.coerceIn(0, 95) * 255 / 100)
-        if (texteActuel.isNotEmpty()) sousTitre(texteActuel, provisoireActuel)
+        if (texteActuel.isNotEmpty()) sousTitre(texteActuel, provisoireActuel, couleurActuelle)
     }
 
     fun majBoutonVoix() {

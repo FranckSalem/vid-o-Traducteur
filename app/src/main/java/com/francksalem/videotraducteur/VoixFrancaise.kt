@@ -60,8 +60,29 @@ class VoixFrancaise(
     private var compteur = 0
     private var parle = false
 
-    private val attributs: AudioAttributes = AudioAttributes.Builder()
-        .setUsage(AudioAttributes.USAGE_MEDIA)
+    /** Voix françaises installées (une par personne qui parle, si possible). */
+    private var voixFr: List<Voice> = emptyList()
+    private var voixActuelle = ""
+
+    /**
+     * Canal de sortie : [CANAL_MEDIA] (même volume que le film) ou [CANAL_FORT]
+     * (canal indépendant : le film peut être très bas pendant que la voix reste forte).
+     */
+    var canal: Int = CANAL_MEDIA
+        set(v) {
+            if (field == v) return
+            field = v
+            attributs = construireAttributs()
+            try {
+                tts?.setAudioAttributes(attributs)
+            } catch (_: Exception) {
+            }
+        }
+
+    private var attributs: AudioAttributes = construireAttributs()
+
+    private fun construireAttributs(): AudioAttributes = AudioAttributes.Builder()
+        .setUsage(if (canal == CANAL_FORT) AudioAttributes.USAGE_ALARM else AudioAttributes.USAGE_MEDIA)
         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
         .setAllowedCapturePolicy(AudioAttributes.ALLOW_CAPTURE_BY_NONE)
         .build()
@@ -136,7 +157,8 @@ class VoixFrancaise(
             null
         }
         if (!toutes.isNullOrEmpty()) {
-            val v = choisirVoix(toutes)
+            voixFr = voixFrancaises(toutes)
+            val v = voixFr.firstOrNull()
             if (v == null) {
                 essayerMoteurSuivant("${nomMoteur()} : pas de voix française installée")
                 return
@@ -146,7 +168,9 @@ class VoixFrancaise(
                 return
             }
             nomVoix = v.name
+            voixActuelle = v.name
         } else {
+            voixFr = emptyList()
             var r = t.setLanguage(Locale.FRANCE)
             if (r < 0) r = t.setLanguage(Locale.FRENCH)
             if (r < 0) {
@@ -185,9 +209,13 @@ class VoixFrancaise(
         }
     }
 
-    /** Voix française installée sur le téléphone, de préférence hors ligne, France, bonne qualité. */
-    private fun choisirVoix(toutes: Set<Voice>): Voice? =
-        toutes.filter { v ->
+    /**
+     * Voix françaises installées sur le téléphone, de la meilleure à la moins bonne
+     * (hors ligne d'abord, France d'abord, qualité). Les voix « en ligne » ne sont gardées
+     * que s'il n'y a rien d'autre.
+     */
+    private fun voixFrancaises(toutes: Set<Voice>): List<Voice> {
+        val fr = toutes.filter { v ->
             v.locale?.language == "fr" &&
                 v.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) != true
         }.sortedWith(
@@ -195,8 +223,32 @@ class VoixFrancaise(
                 { if (it.isNetworkConnectionRequired) 1 else 0 },
                 { if (it.locale?.country == "FR") 0 else 1 },
                 { -it.quality },
+                { it.name },
             )
-        ).firstOrNull()
+        )
+        val locales = fr.filter { !it.isNetworkConnectionRequired }
+        return if (locales.isNotEmpty()) locales.take(4) else fr.take(4)
+    }
+
+    /** Voix, hauteur et vitesse pour la personne [locuteur] (genre donné par l'IA si connu). */
+    private fun reglerPour(t: TextToSpeech, locuteur: Int, genre: String?, enRetard: Boolean) {
+        val k = locuteur.coerceAtLeast(0)
+        if (prefs.voixParPersonne && voixFr.size > 1) {
+            val v = voixFr[k % voixFr.size]
+            if (v.name != voixActuelle) {
+                if (t.setVoice(v) == TextToSpeech.SUCCESS) voixActuelle = v.name
+            }
+        }
+        val hauteur = when {
+            !prefs.voixParPersonne -> 1f
+            genre == "femme" -> 1.12f + 0.04f * (k % 2)
+            genre == "homme" -> 0.86f + 0.04f * (k % 2)
+            else -> HAUTEURS[k % HAUTEURS.size]
+        }
+        t.setPitch(hauteur)
+        // Conversation rapide : la voix parle un peu plus vite pour suivre le film.
+        t.setSpeechRate(prefs.debit * (if (enRetard) 1.15f else 1f))
+    }
 
     private fun nomMoteur(): String = when {
         moteur == "com.google.android.tts" -> "Google"
@@ -219,8 +271,11 @@ class VoixFrancaise(
     // Parler
     // -------------------------------------------------------------------------------------
 
-    /** Dit le texte. [forcer] = même si la voix est coupée dans les réglages (bouton de test). */
-    fun parler(texte: String, forcer: Boolean = false) {
+    /**
+     * Dit le texte avec la voix de la personne [locuteur].
+     * [forcer] = même si la voix est coupée dans les réglages (bouton de test).
+     */
+    fun parler(texte: String, forcer: Boolean = false, locuteur: Int = 0, genre: String? = null) {
         if (!prefs.voix && !forcer) return
         val t = tts
         if (t == null || !pret) {
@@ -228,7 +283,9 @@ class VoixFrancaise(
             return
         }
         // Si la voix prend du retard sur le film, on saute les phrases en attente.
-        if (enSynthese.size + aJouer.size + enDirect.size >= 2) viderAttente()
+        val retard = enSynthese.size + aJouer.size + enDirect.size + (if (lecteur != null) 1 else 0)
+        if (retard >= 3) viderAttente()
+        reglerPour(t, locuteur, genre, enRetard = retard >= 1)
         val id = "phrase${compteur++}"
         if (modeDirect) {
             parlerDirect(texte, id)
@@ -419,5 +476,10 @@ class VoixFrancaise(
 
     companion object {
         private const val TAG = "VoixFrancaise"
+        const val CANAL_MEDIA = 0
+        const val CANAL_FORT = 1
+
+        /** Hauteur de voix par personne quand le genre est inconnu. */
+        private val HAUTEURS = floatArrayOf(1.0f, 0.85f, 1.15f, 0.94f)
     }
 }

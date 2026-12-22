@@ -1,6 +1,7 @@
 package com.francksalem.videotraducteur
 
 import android.os.SystemClock
+import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -9,12 +10,15 @@ import java.net.URL
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
+/** Une réplique déjà traduite (gardée pour donner le contexte de la conversation à l'IA). */
+data class Replique(val locuteur: Int, val original: String, val francais: String)
+
 /**
  * Traduction en ligne par l'IA Gemini (clé gratuite Google AI Studio).
  *
- * Contrairement à la traduction hors ligne (mot à mot), l'IA reçoit les répliques
- * précédentes : elle garde le sens de la conversation, le ton, le tutoiement/vouvoiement,
- * et corrige les mots mal entendus par la reconnaissance vocale.
+ * Mode « audio » : l'IA écoute directement l'extrait du film → elle reconnaît la langue
+ * toute seule, transcrit bien mieux que la reconnaissance hors ligne, et traduit en tenant
+ * compte des répliques précédentes et de la personne qui parle.
  *
  * Les demandes passent une par une (l'ordre des répliques est respecté).
  * Les rappels [fin] arrivent sur un thread de fond.
@@ -23,7 +27,14 @@ class TraducteurEnLigne(private val prefs: Prefs) {
 
     enum class Etat { OK, PAS_DE_CLE, RESEAU, QUOTA, CLE_INVALIDE, PAYS, MODELE, ERREUR, IGNORE }
 
-    data class Resultat(val texte: String?, val etat: Etat, val detail: String = "")
+    data class Resultat(
+        val texte: String?,
+        val etat: Etat,
+        val detail: String = "",
+        val original: String? = null,
+        val langue: String? = null,
+        val genre: String? = null,
+    )
 
     private val executeur = Executors.newSingleThreadExecutor()
     private val enAttente = AtomicInteger(0)
@@ -32,8 +43,18 @@ class TraducteurEnLigne(private val prefs: Prefs) {
     @Volatile
     private var etatPause = Etat.RESEAU
 
-    /** Traduit la réplique [en] en tenant compte des répliques précédentes [contexte] (EN, FR). */
-    fun traduire(en: String, contexte: List<Pair<String, String>>, fin: (Resultat) -> Unit) {
+    /**
+     * Fait écouter l'extrait [pcm] (16 bits mono, [frequence] Hz) à l'IA.
+     * [langue] = code de la langue du film, ou null pour la détection automatique.
+     */
+    fun traduireAudio(
+        pcm: ByteArray,
+        frequence: Int,
+        langue: String?,
+        contexte: List<Replique>,
+        locuteur: Int,
+        fin: (Resultat) -> Unit,
+    ) {
         val cle = prefs.cleApi.trim()
         if (cle.isEmpty()) {
             fin(Resultat(null, Etat.PAS_DE_CLE))
@@ -44,14 +65,25 @@ class TraducteurEnLigne(private val prefs: Prefs) {
             return
         }
         // Si l'IA prend du retard, on ne fait pas attendre le film.
-        if (enAttente.get() >= 2) {
+        if (enAttente.get() >= 3) {
             fin(Resultat(null, Etat.IGNORE, "en retard"))
             return
         }
         enAttente.incrementAndGet()
         executeur.execute {
             val r = try {
-                appeler(cle, en, contexte)
+                val audio = EncodeurAudio.compresser(pcm, frequence)
+                val parties = JSONArray()
+                    .put(JSONObject().put("text", messageAudio(langue, contexte, locuteur)))
+                    .put(
+                        JSONObject().put(
+                            "inlineData",
+                            JSONObject()
+                                .put("mimeType", audio.type)
+                                .put("data", Base64.encodeToString(audio.donnees, Base64.NO_WRAP))
+                        )
+                    )
+                appeler(cle, CONSIGNE_AUDIO, parties, json = true)
             } catch (e: Exception) {
                 Resultat(null, Etat.ERREUR, e.message ?: e.javaClass.simpleName)
             }
@@ -70,7 +102,13 @@ class TraducteurEnLigne(private val prefs: Prefs) {
         pauseJusqua = 0L
         executeur.execute {
             val r = try {
-                appeler(cle, "Hey, are you really gonna let him walk away from the team?", emptyList())
+                val parties = JSONArray().put(
+                    JSONObject().put(
+                        "text",
+                        "Réplique à traduire :\nEN: Hey, are you really gonna let him walk away from the team?"
+                    )
+                )
+                appeler(cle, CONSIGNE_TEXTE, parties, json = false)
             } catch (e: Exception) {
                 Resultat(null, Etat.ERREUR, e.message ?: e.javaClass.simpleName)
             }
@@ -82,11 +120,13 @@ class TraducteurEnLigne(private val prefs: Prefs) {
         executeur.shutdownNow()
     }
 
-    private fun appeler(cle: String, en: String, contexte: List<Pair<String, String>>): Resultat {
+    // -------------------------------------------------------------------------------------
+
+    private fun appeler(cle: String, consigne: String, parties: JSONArray, json: Boolean): Resultat {
         val modeles = (listOf(prefs.modele) + MODELES).filter { it.isNotBlank() }.distinct()
         var dernier = Resultat(null, Etat.ERREUR, "aucun modèle")
         for (m in modeles) {
-            val r = requete(cle, m, en, contexte)
+            val r = requete(cle, m, consigne, parties, json)
             if (r.etat == Etat.OK) {
                 if (prefs.modele != m) prefs.modele = m
                 return r
@@ -108,34 +148,23 @@ class TraducteurEnLigne(private val prefs: Prefs) {
         pauseJusqua = SystemClock.elapsedRealtime() + ms
     }
 
-    private fun requete(cle: String, modele: String, en: String, contexte: List<Pair<String, String>>): Resultat {
+    private fun requete(cle: String, modele: String, consigne: String, parties: JSONArray, json: Boolean): Resultat {
         val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$modele:generateContent")
         val conn = url.openConnection() as HttpURLConnection
         try {
             conn.requestMethod = "POST"
-            conn.connectTimeout = 6_000
-            conn.readTimeout = 10_000
+            conn.connectTimeout = 8_000
+            conn.readTimeout = 20_000
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             conn.setRequestProperty("x-goog-api-key", cle)
 
+            val config = JSONObject().put("temperature", 0.2).put("maxOutputTokens", 1024)
+            if (json) config.put("responseMimeType", "application/json")
             val corps = JSONObject()
-                .put(
-                    "systemInstruction",
-                    JSONObject().put("parts", JSONArray().put(JSONObject().put("text", CONSIGNE)))
-                )
-                .put(
-                    "contents",
-                    JSONArray().put(
-                        JSONObject()
-                            .put("role", "user")
-                            .put("parts", JSONArray().put(JSONObject().put("text", message(en, contexte))))
-                    )
-                )
-                .put(
-                    "generationConfig",
-                    JSONObject().put("temperature", 0.2).put("maxOutputTokens", 512)
-                )
+                .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", consigne))))
+                .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parties)))
+                .put("generationConfig", config)
             conn.outputStream.use { it.write(corps.toString().toByteArray(Charsets.UTF_8)) }
 
             val code = conn.responseCode
@@ -143,8 +172,8 @@ class TraducteurEnLigne(private val prefs: Prefs) {
             val reponse = flux?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
 
             if (code in 200..299) {
-                val fr = extraire(reponse) ?: return Resultat(null, Etat.ERREUR, "réponse vide")
-                return Resultat(fr, Etat.OK)
+                val texte = texteReponse(reponse) ?: return Resultat(null, Etat.ERREUR, "réponse vide")
+                return if (json) lireJson(texte) else Resultat(premiereLigne(texte), Etat.OK)
             }
             val msg = try {
                 JSONObject(reponse).optJSONObject("error")?.optString("message") ?: ""
@@ -170,20 +199,29 @@ class TraducteurEnLigne(private val prefs: Prefs) {
         }
     }
 
-    private fun message(en: String, contexte: List<Pair<String, String>>): String {
+    private fun messageAudio(langue: String?, contexte: List<Replique>, locuteur: Int): String {
         val sb = StringBuilder()
         if (contexte.isNotEmpty()) {
             sb.append("Répliques précédentes :\n")
-            for ((e, f) in contexte) sb.append("EN: ").append(e).append("\nFR: ").append(f).append('\n')
+            for (r in contexte) {
+                sb.append("Personne ").append(r.locuteur + 1).append(" : ").append(r.original)
+                    .append("\n  → FR : ").append(r.francais).append('\n')
+            }
             sb.append('\n')
         }
-        sb.append("Réplique à traduire :\nEN: ").append(en)
+        sb.append("Extrait à traduire (voix probablement de la Personne ").append(locuteur + 1).append(").\n")
+        if (langue != null) {
+            sb.append("Langue du film indiquée : ").append(Langues.nomDetecte(langue))
+                .append(" (code ").append(langue).append("), mais suis ce que tu entends.\n")
+        } else {
+            sb.append("Langue du film : à détecter.\n")
+        }
         return sb.toString()
     }
 
-    private fun extraire(json: String): String? {
-        val o = JSONObject(json)
-        val parts = o.optJSONArray("candidates")?.optJSONObject(0)
+    /** Texte de la réponse (sans les « pensées » du modèle). */
+    private fun texteReponse(json: String): String? {
+        val parts = JSONObject(json).optJSONArray("candidates")?.optJSONObject(0)
             ?.optJSONObject("content")?.optJSONArray("parts") ?: return null
         val sb = StringBuilder()
         for (i in 0 until parts.length()) {
@@ -191,10 +229,33 @@ class TraducteurEnLigne(private val prefs: Prefs) {
             if (p.optBoolean("thought", false)) continue
             sb.append(p.optString("text", ""))
         }
-        var t = sb.toString().lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: return null
-        if (t.startsWith("FR:", ignoreCase = true)) t = t.substring(3).trim()
-        t = t.trim('"', '«', '»', '“', '”', ' ')
-        return t.ifBlank { null }
+        return sb.toString().trim().ifBlank { null }
+    }
+
+    private fun lireJson(texte: String): Resultat {
+        val nettoye = texte.trim()
+            .removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+        val debut = nettoye.indexOf('{')
+        val finJ = nettoye.lastIndexOf('}')
+        if (debut < 0 || finJ <= debut) return Resultat(premiereLigne(nettoye), Etat.OK)
+        return try {
+            val o = JSONObject(nettoye.substring(debut, finJ + 1))
+            Resultat(
+                texte = o.optString("francais", "").trim().trim('"', '«', '»', ' '),
+                etat = Etat.OK,
+                original = o.optString("original", "").trim(),
+                langue = o.optString("langue", "").trim().lowercase().take(5),
+                genre = o.optString("genre", "").trim().lowercase(),
+            )
+        } catch (_: Exception) {
+            Resultat(premiereLigne(nettoye), Etat.OK)
+        }
+    }
+
+    private fun premiereLigne(t: String): String? {
+        var l = t.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: return null
+        if (l.startsWith("FR:", ignoreCase = true)) l = l.substring(3).trim()
+        return l.trim('"', '«', '»', '“', '”', ' ').ifBlank { null }
     }
 
     companion object {
@@ -209,16 +270,26 @@ class TraducteurEnLigne(private val prefs: Prefs) {
             "gemini-2.5-flash",
         )
 
-        private const val CONSIGNE =
-            "Tu es l'interprète d'un doublage de film en direct, de l'anglais vers le français. " +
-                "Les répliques anglaises viennent d'une reconnaissance vocale automatique : la ponctuation " +
-                "manque et certains mots peuvent être mal entendus. Traduis UNIQUEMENT la dernière réplique, " +
-                "en français naturel et parlé, fidèle au sens et au ton (familier, ému, ironique, en colère…). " +
-                "Sers-toi des répliques précédentes pour comprendre le contexte, les pronoms et le choix " +
-                "entre tu et vous. Si un mot semble mal reconnu, déduis le mot voulu d'après le contexte " +
-                "au lieu de le traduire mot à mot. Garde les noms propres. Réponds seulement par la " +
-                "traduction française, sur une seule ligne, sans guillemets ni commentaire. Si la réplique " +
-                "n'est que du bruit ou n'a aucun sens, réponds uniquement : -"
+        private const val CONSIGNE_AUDIO =
+            "Tu es l'interprète d'un doublage de film en direct vers le français. Tu reçois un court " +
+                "extrait sonore d'un film et les répliques précédentes. " +
+                "1) Reconnais la langue parlée (n'importe quelle langue). " +
+                "2) Transcris fidèlement ce qui est dit. " +
+                "3) Traduis en français naturel et parlé, fidèle au sens et au ton (familier, ému, " +
+                "ironique, en colère…), en t'aidant du contexte : qui parle à qui, tu ou vous, accords " +
+                "masculin/féminin, noms propres. " +
+                "Si deux personnes parlent dans l'extrait, sépare leurs répliques par « — ». " +
+                "Indique le genre probable de la voix principale. " +
+                "S'il n'y a pas de parole (musique, bruit, silence), mets \"francais\" vide. " +
+                "Si on parle déjà français, recopie la phrase en français. " +
+                "Réponds UNIQUEMENT avec ce JSON : " +
+                "{\"langue\":\"code ISO 639-1\",\"original\":\"transcription\",\"francais\":\"traduction\"," +
+                "\"genre\":\"homme|femme|inconnu\"}"
+
+        private const val CONSIGNE_TEXTE =
+            "Tu es l'interprète d'un doublage de film en direct vers le français. Traduis la réplique " +
+                "en français naturel et parlé, fidèle au sens et au ton. Réponds seulement par la " +
+                "traduction française, sur une seule ligne, sans guillemets ni commentaire."
 
         fun messageEtat(r: Resultat): String = when (r.etat) {
             Etat.OK -> "IA en ligne"
