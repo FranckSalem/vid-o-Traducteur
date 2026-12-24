@@ -38,6 +38,16 @@ des autres applications).
 | Afficher | Fenêtre flottante `TYPE_APPLICATION_OVERLAY` | non |
 | Lire à voix haute | Synthèse vocale Android (`TextToSpeech`, voix française) | non |
 
+## Version 4
+
+- **Connexion faible** : connexion HTTP/2 gardée ouverte et préchauffée (OkHttp), audio rogné,
+  16 kHz, 24 ou 12 kbit/s ; trois formes d'envoi choisies selon la vitesse mesurée (audio, audio
+  économie, texte seul) ; course IA contre traduction du téléphone avec délai maximum (la voix
+  n'attend jamais) ; correction silencieuse quand l'IA répond en retard ; répliques remises dans
+  l'ordre ; surveillance du réseau (coupure / retour détectés tout de suite).
+- **Design** : trois onglets (Traduire, Réglages, Aide) ; toutes les explications sont dans
+  l'onglet Aide, en rubriques dépliables.
+
 ## Version 3
 
 - **Doublage fort** (par défaut) : le volume média (le film) est baissé (10 % au départ, réglable),
@@ -104,3 +114,4 @@ Code principal : `app/src/main/java/com/francksalem/videotraducteur/`
 - `VoixFrancaise.kt` — voix française renforcée (synthèse en fichier + amplificateur)
 - `TraducteurEnLigne.kt` — IA en ligne (Gemini) : écoute le son, langue auto, contexte
 - `Langues.kt`, `Locuteurs.kt`, `EncodeurAudio.kt` — langues, personnes qui parlent, compression audio
+- `Aide.kt` — rubriques de l'onglet Aide

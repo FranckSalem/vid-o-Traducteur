@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:id="@+id/nav_traduire"
+        android:icon="@drawable/ic_traduction"
+        android:title="Traduire" />
+    <item
+        android:id="@+id/nav_reglages"
+        android:icon="@drawable/ic_reglages"
+        android:title="Réglages" />
+    <item
+        android:id="@+id/nav_aide"
+        android:icon="@drawable/ic_aide"
+        android:title="Aide" />
+</menu>

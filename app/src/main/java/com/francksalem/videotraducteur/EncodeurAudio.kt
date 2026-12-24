@@ -10,26 +10,84 @@ import java.nio.ByteOrder
 
 /**
  * Compresse un extrait sonore (PCM 16 bits mono) avant de l'envoyer à l'IA :
- * AAC ≈ 32 kbit/s (≈ 15 Mo par heure de film), avec un secours en WAV.
+ * AAC 16 kHz, 24 kbit/s (≈ 6 Mo/h de parole) ou 12 kbit/s en économie, secours en WAV.
  */
 object EncodeurAudio {
 
     data class Audio(val donnees: ByteArray, val type: String)
 
-    fun compresser(pcm: ByteArray, frequence: Int): Audio {
-        val aac = try {
-            aacAdts(pcm, frequence)
-        } catch (e: Exception) {
-            Log.w("EncodeurAudio", "AAC impossible, envoi en WAV", e)
-            null
+    private const val FREQ_ENVOI = 16_000
+
+    /**
+     * Prépare l'extrait pour l'envoi : silences du début et de la fin retirés,
+     * passage en 16 kHz (largement suffisant pour la voix), compression AAC.
+     * [debit] en bit/s : 24 000 (normal) ou 12 000 (économie, connexion faible).
+     */
+    fun compresser(pcm: ByteArray, frequence: Int, debit: Int = 24_000): Audio {
+        val court = rogner(pcm, frequence)
+        val voix16 = reechantillonner(court, frequence, FREQ_ENVOI)
+        for (d in intArrayOf(debit, 16_000, 24_000).distinct()) {
+            val aac = try {
+                aacAdts(voix16, FREQ_ENVOI, d)
+            } catch (e: Exception) {
+                Log.w("EncodeurAudio", "AAC $d impossible", e)
+                null
+            }
+            if (aac != null && aac.size > 100) return Audio(aac, "audio/aac")
         }
-        return if (aac != null && aac.isNotEmpty()) Audio(aac, "audio/aac") else Audio(wav(pcm, frequence), "audio/wav")
+        return Audio(wav(voix16, FREQ_ENVOI), "audio/wav")
     }
 
-    private fun aacAdts(pcm: ByteArray, frequence: Int): ByteArray? {
+    /** Retire le silence au début et à la fin (en gardant 0,25 s de marge). */
+    fun rogner(pcm: ByteArray, frequence: Int): ByteArray {
+        val trame = (frequence / 50) * 2 // 20 ms
+        if (pcm.size < trame * 10) return pcm
+        fun fort(debutOctet: Int): Boolean {
+            var i = debutOctet
+            val fin = minOf(debutOctet + trame, pcm.size - 1)
+            while (i + 1 < fin) {
+                val s = (pcm[i].toInt() and 0xFF) or (pcm[i + 1].toInt() shl 8)
+                if (s > 1_800 || s < -1_800) return true
+                i += 2
+            }
+            return false
+        }
+        var debut = 0
+        while (debut + trame < pcm.size && !fort(debut)) debut += trame
+        var fin = pcm.size - trame
+        while (fin > debut && !fort(fin)) fin -= trame
+        if (debut >= fin) return pcm
+        val marge = (frequence / 4) * 2
+        val a = (debut - marge).coerceAtLeast(0) and 1.inv()
+        val b = (fin + trame + marge).coerceAtMost(pcm.size) and 1.inv()
+        return if (b - a < pcm.size) pcm.copyOfRange(a, b) else pcm
+    }
+
+    /** Change la fréquence d'échantillonnage (moyenne des échantillons voisins = filtre simple). */
+    fun reechantillonner(pcm: ByteArray, depuis: Int, vers: Int): ByteArray {
+        if (depuis == vers) return pcm
+        val nEntree = pcm.size / 2
+        val nSortie = (nEntree.toLong() * vers / depuis).toInt()
+        val sortie = ByteArray(nSortie * 2)
+        val pas = depuis.toDouble() / vers
+        for (j in 0 until nSortie) {
+            val debut = (j * pas).toInt()
+            val fin = minOf(((j + 1) * pas).toInt().coerceAtLeast(debut + 1), nEntree)
+            var somme = 0
+            for (i in debut until fin) {
+                somme += (pcm[2 * i].toInt() and 0xFF) or (pcm[2 * i + 1].toInt() shl 8)
+            }
+            val v = (somme / (fin - debut)).coerceIn(-32768, 32767)
+            sortie[2 * j] = (v and 0xFF).toByte()
+            sortie[2 * j + 1] = ((v shr 8) and 0xFF).toByte()
+        }
+        return sortie
+    }
+
+    private fun aacAdts(pcm: ByteArray, frequence: Int, debit: Int): ByteArray? {
         val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, frequence, 1)
         format.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-        format.setInteger(MediaFormat.KEY_BIT_RATE, 32_000)
+        format.setInteger(MediaFormat.KEY_BIT_RATE, debit)
         format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16_384)
         val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
         val sortie = ByteArrayOutputStream()

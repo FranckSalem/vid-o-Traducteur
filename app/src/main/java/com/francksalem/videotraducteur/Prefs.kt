@@ -105,12 +105,21 @@ class Prefs(context: Context) {
         get() = sp.getInt(K_VOL_ALARME_AVANT, -1)
         set(v) = sp.edit().putInt(K_VOL_ALARME_AVANT, v).apply()
 
+    /** Connexion en ligne : [QUALITE_AUTO], [QUALITE_ECONOMIE] ou [QUALITE_MAX]. */
+    var qualiteEnLigne: Int
+        get() = sp.getInt(K_QUALITE, QUALITE_AUTO)
+        set(v) = sp.edit().putInt(K_QUALITE, v).apply()
+
     /** L'explication de la fenêtre « Commencer l'enregistrement » a déjà été montrée. */
     var infoCaptureVue: Boolean
         get() = sp.getBoolean(K_INFO_CAPTURE, false)
         set(v) = sp.edit().putBoolean(K_INFO_CAPTURE, v).apply()
 
     companion object {
+        const val QUALITE_AUTO = 0
+        const val QUALITE_ECONOMIE = 1
+        const val QUALITE_MAX = 2
+
         const val VIDEO_DOUBLAGE_FORT = 3
         const val VIDEO_TOUJOURS_BAS = 2
         const val VIDEO_BAS_PENDANT_VOIX = 1
@@ -137,5 +146,6 @@ class Prefs(context: Context) {
         const val K_VOIX_PERSONNE = "voix_par_personne"
         const val K_VOL_MEDIA_AVANT = "vol_media_avant"
         const val K_VOL_ALARME_AVANT = "vol_alarme_avant"
+        const val K_QUALITE = "qualite_en_ligne"
     }
 }

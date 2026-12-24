@@ -11,13 +11,17 @@ import android.os.Bundle
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.view.View
+import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.RadioGroup
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.widget.doAfterTextChanged
+import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -147,6 +151,76 @@ class MainActivity : AppCompatActivity() {
         initVoix()
         initSonFilm()
         initSousTitres()
+        initConnexion()
+        initAide()
+        initNavigation()
+    }
+
+    /** Onglets du bas : Traduire, Réglages, Aide. */
+    private fun initNavigation() {
+        val nav: BottomNavigationView = findViewById(R.id.navigation)
+        val pages = mapOf(
+            R.id.nav_traduire to findViewById<View>(R.id.pageTraduire),
+            R.id.nav_reglages to findViewById<View>(R.id.pageReglages),
+            R.id.nav_aide to findViewById<View>(R.id.pageAide),
+        )
+        // Retour : depuis Réglages ou Aide, on revient d'abord à Traduire.
+        val retour = object : OnBackPressedCallback(false) {
+            override fun handleOnBackPressed() {
+                nav.selectedItemId = R.id.nav_traduire
+            }
+        }
+        onBackPressedDispatcher.addCallback(this, retour)
+        nav.setOnItemSelectedListener { item ->
+            pages.forEach { (id, page) -> page.visibility = if (id == item.itemId) View.VISIBLE else View.GONE }
+            retour.isEnabled = item.itemId != R.id.nav_traduire
+            if (item.itemId == R.id.nav_traduire) majEtat()
+            true
+        }
+        findViewById<MaterialButton>(R.id.btnVoirAide).setOnClickListener { nav.selectedItemId = R.id.nav_aide }
+    }
+
+    /** Onglet Aide : rubriques qu'on touche pour les ouvrir. */
+    private fun initAide() {
+        val liste: LinearLayout = findViewById(R.id.listeAide)
+        for ((titre, texte) in Aide.rubriques) {
+            val v = layoutInflater.inflate(R.layout.item_aide, liste, false)
+            v.findViewById<TextView>(R.id.titreAide).text = titre
+            val corps = v.findViewById<TextView>(R.id.texteAide)
+            corps.text = texte
+            val chevron = v.findViewById<ImageView>(R.id.chevronAide)
+            v.setOnClickListener {
+                val ouvert = corps.visibility == View.VISIBLE
+                corps.visibility = if (ouvert) View.GONE else View.VISIBLE
+                chevron.animate().rotation(if (ouvert) 0f else 180f).setDuration(150).start()
+            }
+            liste.addView(v)
+        }
+        val version = try {
+            packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+        } catch (_: Exception) {
+            ""
+        }
+        findViewById<TextView>(R.id.txtVersion).text = "Vidéo Traducteur · version $version"
+    }
+
+    /** Réglages › Connexion : automatique, économie ou qualité maximale. */
+    private fun initConnexion() {
+        val grp: RadioGroup = findViewById(R.id.grpQualite)
+        grp.check(
+            when (prefs.qualiteEnLigne) {
+                Prefs.QUALITE_ECONOMIE -> R.id.rbQualiteEco
+                Prefs.QUALITE_MAX -> R.id.rbQualiteMax
+                else -> R.id.rbQualiteAuto
+            }
+        )
+        grp.setOnCheckedChangeListener { _, id ->
+            prefs.qualiteEnLigne = when (id) {
+                R.id.rbQualiteEco -> Prefs.QUALITE_ECONOMIE
+                R.id.rbQualiteMax -> Prefs.QUALITE_MAX
+                else -> Prefs.QUALITE_AUTO
+            }
+        }
     }
 
     private fun initTraduction() {
@@ -160,16 +234,9 @@ class MainActivity : AppCompatActivity() {
             zone.visibility = if (enLigne) View.VISIBLE else View.GONE
             val l = Langues.parCode(prefs.langue)
             explication.text = when {
-                enLigne ->
-                    "L'IA Gemini écoute directement le son du film : elle reconnaît la langue toute seule, " +
-                        "comprend mieux les paroles et traduit en gardant le sens de la conversation " +
-                        "(qui parle, tu/vous, ton). Il faut internet (≈ 15 Mo par heure de film) et une clé " +
-                        "gratuite. Sans internet, l'application repasse seule en hors ligne."
-                !l.horsLignePossible ->
-                    "⚠️ « ${l.nom} » demande le mode En ligne (IA). Hors ligne, l'application écoutera en anglais."
-                else ->
-                    "Traduction sur le téléphone, sans internet (${l.nom.lowercase()} → français). " +
-                        "Rapide, mais plus « mot à mot »."
+                enLigne -> "L'IA écoute le son, reconnaît la langue et garde le sens. Elle s'adapte aux connexions faibles."
+                !l.horsLignePossible -> "⚠️ « ${l.nom} » demande le mode En ligne (IA)."
+                else -> "Sans internet : ${l.nom.lowercase()} → français, directement sur le téléphone."
             }
         }
 
@@ -230,7 +297,8 @@ class MainActivity : AppCompatActivity() {
             testeur.tester { r ->
                 runOnUiThread {
                     txtTestCle.text = if (r.etat == TraducteurEnLigne.Etat.OK) {
-                        "✅ Ça marche ! Exemple : « ${r.texte} »"
+                        val s = String.format(Locale.FRANCE, "%.1f", r.dureeMs / 1000f)
+                        "✅ Ça marche (réponse en $s s). Exemple : « ${r.texte} »"
                     } else {
                         "⚠️ " + TraducteurEnLigne.messageEtat(r)
                     }

@@ -20,6 +20,9 @@ import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -234,6 +237,8 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
         appliquerVolumes()
         appliquerModeVideo()
         getSystemService(AudioManager::class.java)?.registerAudioDeviceCallback(ecouteurAppareils, main)
+        surveillerReseau()
+        if (iaAudio) enLigne?.prechauffer()
 
         threadAudio = Thread({ boucleAudio(mp) }, "capture-audio").also { it.start() }
     }
@@ -366,6 +371,56 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
         if (!enMarche) return
         val am = getSystemService(AudioManager::class.java) ?: return
         if (casqueBranche(am) != dernierCasque) appliquerVolumes()
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Réseau : on sait tout de suite si la connexion tombe ou revient
+    // ---------------------------------------------------------------------------------------
+
+    private var ecouteurReseau: ConnectivityManager.NetworkCallback? = null
+
+    private fun surveillerReseau() {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        val ecouteur = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                main.post {
+                    val ia = enLigne ?: return@post
+                    val revenu = !ia.reseauDisponible
+                    ia.reseauDisponible = true
+                    if (revenu && iaAudio) {
+                        ia.prechauffer()
+                        majPastille(null)
+                    }
+                }
+            }
+
+            override fun onLost(network: Network) {
+                main.post {
+                    enLigne?.reseauDisponible = false
+                    if (iaAudio) majPastilleHorsLigne()
+                }
+            }
+
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                val debit = caps.linkUpstreamBandwidthKbps
+                main.post { enLigne?.debitMontant = debit }
+            }
+        }
+        try {
+            cm.registerDefaultNetworkCallback(ecouteur, main)
+            ecouteurReseau = ecouteur
+        } catch (e: Exception) {
+            Log.w(TAG, "surveillance réseau", e)
+        }
+    }
+
+    private fun arreterSurveillanceReseau() {
+        val e = ecouteurReseau ?: return
+        try {
+            getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(e)
+        } catch (_: Exception) {
+        }
+        ecouteurReseau = null
     }
 
     // ---------------------------------------------------------------------------------------
@@ -658,7 +713,10 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
             r == null -> o.pastille("IA en ligne", 0xFF86EFAC.toInt())
             r.etat == TraducteurEnLigne.Etat.OK -> {
                 val l = Langues.nomDetecte(r.langue)
-                o.pastille(if (l.isBlank()) "IA en ligne" else "IA en ligne · $l", 0xFF86EFAC.toInt())
+                val cnx = enLigne?.resumeConnexion(r.forme).orEmpty()
+                val morceaux = listOf("IA", l, cnx).filter { it.isNotBlank() }
+                val couleur = if (r.forme == TraducteurEnLigne.Forme.AUDIO) 0xFF86EFAC.toInt() else 0xFFFDE68A.toInt()
+                o.pastille(morceaux.joinToString(" · "), couleur)
             }
             r.etat == TraducteurEnLigne.Etat.IGNORE -> {}
             else -> o.pastille("Secours hors ligne : " + TraducteurEnLigne.messageEtat(r), 0xFFFDBA74.toInt())
@@ -713,31 +771,143 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
         traduireHorsLigne(propre) { fr -> publier(propre, fr, locuteur, null) }
     }
 
-    /** Mode IA : l'extrait sonore part chez l'IA (langue détectée, sens gardé). */
+    /**
+     * Une réplique en cours de traduction. L'IA et la traduction du téléphone font la course :
+     * si l'IA répond avant [limite], sa version (fidèle au sens) est dite ; sinon la version
+     * du téléphone est dite, et la version IA corrige ensuite le sous-titre sans reparler.
+     */
+    private class Tour(
+        val numero: Int,
+        val locuteur: Int,
+        var original: String,
+        val limite: Long,
+        val limiteDure: Long,
+    ) {
+        var frLocal: String? = null
+        var localFini = false
+        var frIA: String? = null
+        var iaFinie = false
+        var iaSansParole = false
+        var genre: String? = null
+        var publie = false
+        var publieParIA = false
+    }
+
+    private val tours = ArrayDeque<Tour>()
+    private val publies = ArrayDeque<Tour>()
+    private var numeroTour = 0
+    private var dernierAffiche = -1
+    private var derniereForme: TraducteurEnLigne.Forme? = null
+
+    /** Mode IA : la réplique part chez l'IA, et en parallèle chez la traduction du téléphone. */
     private fun surSegmentAudio(pcm: ByteArray, frequence: Int, texteVosk: String, locuteur: Int) {
         if (!enMarche) return
         val ia = enLigne ?: return
-        val indice = if (langue.code == Langues.AUTO) null else langue.code
-        ia.traduireAudio(pcm, frequence, indice, contexte.toList(), locuteur) { r ->
-            main.post {
-                if (!enMarche) return@post
-                majPastille(r)
-                if (r.etat == TraducteurEnLigne.Etat.OK) {
-                    if (!r.langue.isNullOrBlank()) derniereLangue = r.langue
-                    val fr = r.texte.orEmpty().trim()
-                    if (fr.isEmpty() || fr == "-") return@post
-                    if (r.langue == "fr") {
-                        // On parle déjà français : sous-titre seulement, pas de doublage.
-                        overlay?.sousTitre(fr, provisoire = false, couleur = Locuteurs.couleur(locuteur))
-                        return@post
-                    }
-                    val original = r.original?.takeIf { it.isNotBlank() } ?: texteVosk
-                    publier(original, fr, locuteur, r.genre)
-                } else if (texteVosk.isNotBlank() && secoursPossible()) {
-                    surFinaleHorsLigne(texteVosk, locuteur)
-                }
+        val maintenant = SystemClock.elapsedRealtime()
+        val local = texteVosk.isNotBlank() && secoursPossible()
+        val textePropre = if (local) nettoyer(texteVosk) else null
+        val forme = ia.formeConseillee(textePossible = textePropre != null)
+        derniereForme = forme
+        val delai = if (textePropre != null) ia.delaiConseille(forme) else 9_000L
+        val tour = Tour(numeroTour++, locuteur, textePropre ?: texteVosk, maintenant + delai, maintenant + 11_000L)
+        tours.addLast(tour)
+
+        // Course n° 1 : traduction du téléphone (immédiate, sans internet)
+        if (textePropre != null) {
+            traduireHorsLigne(textePropre) { fr ->
+                tour.frLocal = fr
+                tour.localFini = true
+                avancer()
+            }
+        } else {
+            tour.localFini = true
+        }
+
+        // Course n° 2 : l'IA (si joignable)
+        if (ia.disponible()) {
+            val indice = if (langue.code == Langues.AUTO) null else langue.code
+            ia.traduire(forme, pcm, frequence, textePropre ?: texteVosk, indice, contexte.toList(), locuteur) { r ->
+                main.post { reponseIA(tour, r) }
+            }
+        } else {
+            tour.iaFinie = true
+            majPastilleHorsLigne()
+        }
+        main.postDelayed({ avancer() }, delai + 20)
+        main.postDelayed({ avancer() }, tour.limiteDure - maintenant + 20)
+        avancer()
+    }
+
+    private fun reponseIA(tour: Tour, r: TraducteurEnLigne.Resultat) {
+        if (!enMarche) return
+        majPastille(r)
+        if (r.etat == TraducteurEnLigne.Etat.OK) {
+            if (!r.langue.isNullOrBlank()) derniereLangue = r.langue
+            val fr = r.texte.orEmpty().trim()
+            if (fr.isEmpty() || fr == "-") {
+                tour.iaSansParole = true
+            } else if (r.langue == "fr") {
+                // On parle déjà français : sous-titre seulement, pas de doublage.
+                tour.iaSansParole = true
+                overlay?.sousTitre(fr, provisoire = false, couleur = Locuteurs.couleur(tour.locuteur))
+            } else {
+                tour.frIA = fr
+                tour.genre = r.genre
+                r.original?.takeIf { it.isNotBlank() }?.let { tour.original = it }
             }
         }
+        tour.iaFinie = true
+        if (tour.publie && !tour.publieParIA) corrigerTard(tour) else avancer()
+    }
+
+    /** Publie, dans l'ordre, les répliques dont le résultat est prêt (ou dont le délai est passé). */
+    private fun avancer() {
+        if (!enMarche) return
+        val maintenant = SystemClock.elapsedRealtime()
+        while (tours.isNotEmpty()) {
+            val t = tours.first()
+            val decision: String? = when {
+                t.frIA != null -> "ia"
+                t.iaFinie && t.iaSansParole -> "rien"
+                t.iaFinie && t.localFini -> if (t.frLocal.isNullOrBlank()) "rien" else "local"
+                maintenant >= t.limite && t.localFini && !t.frLocal.isNullOrBlank() -> "local"
+                maintenant >= t.limiteDure -> if (t.frLocal.isNullOrBlank()) "rien" else "local"
+                else -> null
+            }
+            if (decision == null) break
+            tours.removeFirst()
+            when (decision) {
+                "ia" -> {
+                    t.publieParIA = true
+                    publier(t.original, t.frIA, t.locuteur, t.genre, t.numero)
+                }
+                "local" -> publier(t.original, t.frLocal, t.locuteur, null, t.numero)
+            }
+            t.publie = decision != "rien"
+            if (t.publie) {
+                publies.addLast(t)
+                while (publies.size > 4) publies.removeFirst()
+            }
+        }
+    }
+
+    /** L'IA a répondu après que la version du téléphone a été dite : on corrige en silence. */
+    private fun corrigerTard(t: Tour) {
+        val fr = t.frIA ?: return
+        if (t.numero == dernierAffiche) {
+            overlay?.sousTitre(fr, provisoire = false, couleur = Locuteurs.couleur(t.locuteur))
+        }
+        // Le contexte garde la meilleure version, pour mieux traduire la suite.
+        val i = contexte.indexOfLast { it.locuteur == t.locuteur && it.original == t.original }
+        if (i >= 0) contexte[i] = Replique(t.locuteur, t.original, fr)
+    }
+
+    private fun majPastilleHorsLigne() {
+        val ia = enLigne ?: return
+        overlay?.pastille(
+            if (!ia.reseauDisponible) "Pas de réseau : secours hors ligne" else "IA en pause : secours hors ligne",
+            0xFFFDBA74.toInt(),
+        )
     }
 
     /** Le texte reconnu hors ligne a-t-il un sens (bonne langue) pour servir de secours ? */
@@ -748,8 +918,9 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
     }
 
     /** Réplique finale : affichée (couleur de la personne), gardée en contexte, puis dite. */
-    private fun publier(original: String, fr: String?, locuteur: Int, genre: String?) {
+    private fun publier(original: String, fr: String?, locuteur: Int, genre: String?, numero: Int = -1) {
         if (fr.isNullOrBlank() || !enMarche) return
+        dernierAffiche = numero
         contexte.addLast(Replique(locuteur, original, fr))
         while (contexte.size > 6) contexte.removeFirst()
         finaleVisibleJusqua = SystemClock.elapsedRealtime() + 1_500
@@ -781,6 +952,7 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
                 iaAudio = iaActive()
                 majPastille(null)
                 verifierLangue()
+                if (iaAudio) enLigne?.prechauffer()
             }
             Prefs.K_MODE_VIDEO -> {
                 pertesFocus = 0
@@ -812,6 +984,8 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
             getSystemService(AudioManager::class.java)?.unregisterAudioDeviceCallback(ecouteurAppareils)
         } catch (_: Exception) {
         }
+        arreterSurveillanceReseau()
+        tours.clear()
         threadAudio?.let {
             try {
                 it.join(1500)
