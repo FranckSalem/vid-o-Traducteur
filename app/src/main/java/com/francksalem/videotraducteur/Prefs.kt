@@ -59,6 +59,14 @@ class Prefs(context: Context) {
         get() = sp.getString(K_MODELE, "") ?: ""
         set(v) = sp.edit().putString(K_MODELE, v).apply()
 
+    /** Réglage de « réflexion » accepté par le modèle [modeleVariante] (voir TraducteurEnLigne). */
+    var variante: Int
+        get() = sp.getInt(K_VARIANTE, 0)
+        set(v) = sp.edit().putInt(K_VARIANTE, v).apply()
+    var modeleVariante: String
+        get() = sp.getString(K_MODELE_VARIANTE, "") ?: ""
+        set(v) = sp.edit().putString(K_MODELE_VARIANTE, v).apply()
+
     /** Nombre maximum de lignes de sous-titres (1 à 4). */
     var lignesMax: Int
         get() = sp.getInt(K_LIGNES, 2)
@@ -147,5 +155,7 @@ class Prefs(context: Context) {
         const val K_VOL_MEDIA_AVANT = "vol_media_avant"
         const val K_VOL_ALARME_AVANT = "vol_alarme_avant"
         const val K_QUALITE = "qualite_en_ligne"
+        const val K_VARIANTE = "variante_reflexion"
+        const val K_MODELE_VARIANTE = "modele_variante"
     }
 }

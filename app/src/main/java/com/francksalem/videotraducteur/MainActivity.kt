@@ -298,7 +298,7 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     txtTestCle.text = if (r.etat == TraducteurEnLigne.Etat.OK) {
                         val s = String.format(Locale.FRANCE, "%.1f", r.dureeMs / 1000f)
-                        "✅ Ça marche (réponse en $s s). Exemple : « ${r.texte} »"
+                        "✅ Ça marche (${prefs.modele}, réponse en $s s). Exemple : « ${r.texte} »"
                     } else {
                         "⚠️ " + TraducteurEnLigne.messageEtat(r)
                     }

@@ -65,8 +65,6 @@ class TraducteurEnLigne(private val prefs: Prefs) {
     private var pauseJusqua = 0L
     @Volatile
     private var etatPause = Etat.RESEAU
-    @Volatile
-    private var sansReflexion = true // « thinkingBudget = 0 » accepté par le modèle ?
 
     // Vitesse mesurée de la connexion (moyennes glissantes, en ms ; 0 = pas encore mesuré)
     @Volatile
@@ -306,12 +304,59 @@ class TraducteurEnLigne(private val prefs: Prefs) {
         pauseJusqua = SystemClock.elapsedRealtime() + ms
     }
 
-    private fun requete(cle: String, modele: String, consigne: String, parties: JSONArray, forme: Forme): Resultat {
+    /**
+     * Réglages essayés du plus rapide au plus sûr : chaque modèle Gemini accepte des niveaux
+     * de « réflexion » différents (les Gemini 3 n'ont pas de niveau « désactivé »). Le premier
+     * réglage accepté est retenu pour ce modèle.
+     */
+    private fun configuration(variante: Int): JSONObject {
         val config = JSONObject()
             .put("temperature", 0.2)
-            .put("maxOutputTokens", 600)
-            .put("responseMimeType", "application/json")
-        if (sansReflexion) config.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+            .put("maxOutputTokens", 2048)
+        if (variante < 4) config.put("responseMimeType", "application/json")
+        when (variante) {
+            0 -> config.put("thinkingConfig", JSONObject().put("thinkingLevel", "minimal"))
+            1 -> config.put("thinkingConfig", JSONObject().put("thinkingLevel", "low"))
+            2 -> config.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+            else -> {} // 3 : sans réglage de réflexion ; 4 : sans réponse JSON imposée
+        }
+        return config
+    }
+
+    private fun varianteDepart(modele: String): Int =
+        if (prefs.modeleVariante == modele) prefs.variante.coerceIn(0, NB_VARIANTES - 1) else 0
+
+    private fun requete(cle: String, modele: String, consigne: String, parties: JSONArray, forme: Forme): Resultat {
+        var variante = varianteDepart(modele)
+        var dernier = Resultat(null, Etat.ERREUR, "aucun réglage accepté", forme = forme)
+        while (variante < NB_VARIANTES) {
+            val r = requeteVariante(cle, modele, consigne, parties, forme, variante)
+            if (r.etat == Etat.OK) {
+                if (prefs.modeleVariante != modele || prefs.variante != variante) {
+                    prefs.modeleVariante = modele
+                    prefs.variante = variante
+                }
+                return r
+            }
+            dernier = r
+            // « 400 : argument invalide » = ce réglage n'est pas accepté : on essaie le suivant.
+            if (!r.detail.startsWith("400")) return r
+            if (r.etat == Etat.CLE_INVALIDE || r.etat == Etat.PAYS || r.etat == Etat.MODELE) return r
+            variante++
+        }
+        // Aucun réglage accepté par ce modèle : on passe au modèle suivant.
+        return dernier.copy(etat = Etat.MODELE)
+    }
+
+    private fun requeteVariante(
+        cle: String,
+        modele: String,
+        consigne: String,
+        parties: JSONArray,
+        forme: Forme,
+        variante: Int,
+    ): Resultat {
+        val config = configuration(variante)
         val corps = JSONObject()
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", consigne))))
             .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parties)))
@@ -333,11 +378,6 @@ class TraducteurEnLigne(private val prefs: Prefs) {
                     JSONObject(texte).optJSONObject("error")?.optString("message") ?: ""
                 } catch (_: Exception) {
                     ""
-                }
-                // Ce modèle refuse « sans réflexion » : on réessaie sans ce réglage.
-                if (code == 400 && sansReflexion && msg.contains("thinking", true)) {
-                    sansReflexion = false
-                    return requete(cle, modele, consigne, parties, forme)
                 }
                 val etat = when {
                     code == 429 -> Etat.QUOTA
@@ -431,6 +471,7 @@ class TraducteurEnLigne(private val prefs: Prefs) {
 
     companion object {
         private val JSON = "application/json; charset=utf-8".toMediaType()
+        private const val NB_VARIANTES = 5
 
         /** Modèles essayés dans l'ordre (le premier qui marche est retenu). */
         val MODELES = listOf(
