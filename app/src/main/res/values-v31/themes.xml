@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12+ : l'écran de démarrage du système reste sombre et vide,
+         pour laisser toute la place à notre animation d'ouverture. -->
+    <style name="Theme.VideoTraducteur.Ouverture">
+        <item name="android:windowBackground">@color/fond_app</item>
+        <item name="android:navigationBarColor">@color/fond_app</item>
+        <item name="android:windowSplashScreenBackground">@color/fond_app</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/transparent</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/fond_app</item>
+    </style>
+</resources>

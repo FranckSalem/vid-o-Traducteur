@@ -1,7 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bleu">#1E40AF</color>
-    <color name="bleu_clair">#93C5FD</color>
-    <color name="ambre">#F59E0B</color>
-    <color name="fond_icone">#1E40AF</color>
+    <!-- Couleurs du logo -->
+    <color name="marque_bleu">#FF3B8CF6</color>
+    <color name="marque_indigo">#FF6366F1</color>
+    <color name="marque_violet">#FF8B5CF6</color>
+    <color name="marque_rose">#FFEC4899</color>
+    <color name="marque_orange">#FFF99A3D</color>
+
+    <!-- Fonds sombres -->
+    <color name="fond_app">#FF0B0E13</color>
+    <color name="fond_carte">#FF151A22</color>
+    <color name="fond_carte_haute">#FF1C222C</color>
+    <color name="contour">#FF262E3A</color>
+    <color name="contour_doux">#FF1F2630</color>
+    <color name="texte">#FFF4F6FA</color>
+    <color name="texte_doux">#FFA3ADBD</color>
+    <color name="accent">#FF9B8CFF</color>
+
+    <!-- Icône de l'application -->
+    <color name="fond_icone">#FF2C3644</color>
+
+    <!-- Anciens noms (compatibilité) -->
+    <color name="bleu">#FF3B8CF6</color>
+    <color name="bleu_clair">#FF93C5FD</color>
+    <color name="ambre">#FFF99A3D</color>
 </resources>

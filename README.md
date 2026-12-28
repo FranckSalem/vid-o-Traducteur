@@ -38,6 +38,14 @@ des autres applications).
 | Afficher | Fenêtre flottante `TYPE_APPLICATION_OVERLAY` | non |
 | Lire à voix haute | Synthèse vocale Android (`TextToSpeech`, voix française) | non |
 
+## Version 5
+
+- **Logo** de l'application (icône adaptative, version monochrome pour les icônes à thème).
+- **Animation d'ouverture** : la caméra et la bulle s'assemblent, halo lumineux, lettres
+  « A ↔ 文 », reflet brillant découpé sur le logo, nom en dégradé (≈ 2,4 s, un appui la passe).
+- **Design premium** : thème sombre aux couleurs du logo, police Poppins (licence OFL, voir
+  `licences/`), bouton dégradé, cartes en verre sombre.
+
 ## Version 4
 
 - **Connexion faible** : connexion HTTP/2 gardée ouverte et préchauffée (OkHttp), audio rogné,
@@ -115,3 +123,4 @@ Code principal : `app/src/main/java/com/francksalem/videotraducteur/`
 - `TraducteurEnLigne.kt` — IA en ligne (Gemini) : écoute le son, langue auto, contexte
 - `Langues.kt`, `Locuteurs.kt`, `EncodeurAudio.kt` — langues, personnes qui parlent, compression audio
 - `Aide.kt` — rubriques de l'onglet Aide
+- `EcranOuverture.kt`, `RefletLogo.kt` — animation d'ouverture

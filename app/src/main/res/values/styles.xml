@@ -1,33 +1,50 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Carte de section -->
-    <style name="Carte" parent="Widget.Material3.CardView.Filled">
-        <item name="cardCornerRadius">22dp</item>
+    <!-- Carte de section : verre sombre, fin contour -->
+    <style name="Carte" parent="Widget.Material3.CardView.Outlined">
+        <item name="cardBackgroundColor">@color/fond_carte</item>
+        <item name="strokeColor">@color/contour</item>
+        <item name="strokeWidth">1dp</item>
+        <item name="cardCornerRadius">24dp</item>
+        <item name="cardElevation">0dp</item>
         <item name="contentPadding">18dp</item>
         <item name="android:layout_marginTop">14dp</item>
     </style>
 
     <!-- Titre de section avec icône -->
     <style name="TitreSection">
-        <item name="android:textSize">18sp</item>
-        <item name="android:textStyle">bold</item>
-        <item name="android:textColor">?attr/colorOnSurface</item>
-        <item name="android:drawablePadding">10dp</item>
+        <item name="android:textSize">17sp</item>
+        <item name="android:fontFamily">@font/poppins_semibold</item>
+        <item name="android:textColor">@color/texte</item>
+        <item name="android:drawablePadding">12dp</item>
         <item name="android:gravity">center_vertical</item>
-        <item name="android:drawableTint">?attr/colorPrimary</item>
+        <item name="android:drawableTint">@color/accent</item>
+    </style>
+
+    <!-- Titre de page (Réglages, Aide) -->
+    <style name="TitrePage">
+        <item name="android:textSize">28sp</item>
+        <item name="android:fontFamily">@font/poppins_bold</item>
+        <item name="android:textColor">@color/texte</item>
+        <item name="android:letterSpacing">-0.01</item>
     </style>
 
     <!-- Petit texte d'explication -->
     <style name="TexteAide">
         <item name="android:textSize">13sp</item>
-        <item name="android:textColor">?attr/colorOnSurfaceVariant</item>
-        <item name="android:lineSpacingExtra">2dp</item>
+        <item name="android:textColor">@color/texte_doux</item>
+        <item name="android:lineSpacingExtra">3dp</item>
     </style>
 
     <!-- Libellé au-dessus d'un curseur -->
     <style name="Libelle">
         <item name="android:textSize">14sp</item>
-        <item name="android:textColor">?attr/colorOnSurface</item>
-        <item name="android:layout_marginTop">10dp</item>
+        <item name="android:textColor">@color/texte</item>
+        <item name="android:layout_marginTop">12dp</item>
+    </style>
+
+    <!-- Pastille de l'onglet sélectionné -->
+    <style name="IndicateurNavigation" parent="Widget.Material3.BottomNavigationView.ActiveIndicator">
+        <item name="android:color">#FF2E2650</item>
     </style>
 </resources>

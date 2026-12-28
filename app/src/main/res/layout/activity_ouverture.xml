@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Écran d'ouverture : la caméra et la bulle s'assemblent, les lettres apparaissent,
+     un reflet passe sur le logo, puis le nom s'affiche. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/racine"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/fond_app">
+
+    <View
+        android:id="@+id/halo"
+        android:layout_width="380dp"
+        android:layout_height="380dp"
+        android:layout_gravity="center"
+        android:layout_marginBottom="70dp"
+        android:alpha="0"
+        android:background="@drawable/halo_ouverture" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:gravity="center_horizontal"
+        android:orientation="vertical">
+
+        <FrameLayout
+            android:id="@+id/scene"
+            android:layout_width="260dp"
+            android:layout_height="160dp">
+
+            <ImageView
+                android:id="@+id/imgCamera"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:alpha="0"
+                android:contentDescription="@null"
+                android:src="@drawable/logo_camera" />
+
+            <ImageView
+                android:id="@+id/imgBulle"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:alpha="0"
+                android:contentDescription="@null"
+                android:src="@drawable/logo_bulle" />
+
+            <ImageView
+                android:id="@+id/imgLettres"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:alpha="0"
+                android:contentDescription="@null"
+                android:src="@drawable/logo_lettres" />
+
+            <com.francksalem.videotraducteur.RefletLogo
+                android:id="@+id/reflet"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent" />
+        </FrameLayout>
+
+        <TextView
+            android:id="@+id/txtNom"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="34dp"
+            android:alpha="0"
+            android:fontFamily="@font/poppins_bold"
+            android:letterSpacing="-0.01"
+            android:text="@string/app_name"
+            android:textColor="#FFFFFFFF"
+            android:textSize="32sp" />
+
+        <View
+            android:id="@+id/ligne"
+            android:layout_width="140dp"
+            android:layout_height="3dp"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/ligne_degradee"
+            android:scaleX="0" />
+
+        <TextView
+            android:id="@+id/txtSlogan"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:alpha="0"
+            android:fontFamily="@font/poppins"
+            android:letterSpacing="0.04"
+            android:text="Toutes les langues, doublées en français"
+            android:textColor="@color/texte_doux"
+            android:textSize="14sp" />
+    </LinearLayout>
+</FrameLayout>

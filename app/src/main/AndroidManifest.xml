@@ -29,15 +29,22 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.VideoTraducteur">
 
+        <!-- Animation d'ouverture, puis l'application -->
         <activity
-            android:name=".MainActivity"
+            android:name=".EcranOuverture"
             android:exported="true"
-            android:launchMode="singleTop">
+            android:screenOrientation="portrait"
+            android:theme="@style/Theme.VideoTraducteur.Ouverture">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="false"
+            android:launchMode="singleTop" />
 
         <service
             android:name=".TraductionService"

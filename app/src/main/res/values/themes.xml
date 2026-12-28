@@ -1,9 +1,69 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.VideoTraducteur" parent="Theme.Material3.DayNight.NoActionBar">
-        <item name="colorPrimary">@color/bleu</item>
-        <item name="colorOnPrimary">#FFFFFFFF</item>
-        <item name="colorSecondary">@color/ambre</item>
-        <item name="android:statusBarColor">@color/bleu</item>
+    <!-- Thème sombre « premium », aux couleurs du logo, police Poppins -->
+    <style name="Theme.VideoTraducteur" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/accent</item>
+        <item name="colorOnPrimary">#FF120E2B</item>
+        <item name="colorPrimaryContainer">#FF2A2456</item>
+        <item name="colorOnPrimaryContainer">#FFE6E0FF</item>
+        <item name="colorSecondary">#FFF472B6</item>
+        <item name="colorOnSecondary">#FF3A0A22</item>
+        <item name="colorSecondaryContainer">#FF2E2348</item>
+        <item name="colorOnSecondaryContainer">#FFEDE7FF</item>
+        <item name="colorTertiary">@color/marque_orange</item>
+        <item name="android:colorBackground">@color/fond_app</item>
+        <item name="colorSurface">@color/fond_app</item>
+        <item name="colorOnSurface">@color/texte</item>
+        <item name="colorOnSurfaceVariant">@color/texte_doux</item>
+        <item name="colorSurfaceContainerLowest">@color/fond_app</item>
+        <item name="colorSurfaceContainerLow">#FF11151B</item>
+        <item name="colorSurfaceContainer">@color/fond_carte</item>
+        <item name="colorSurfaceContainerHigh">@color/fond_carte_haute</item>
+        <item name="colorSurfaceContainerHighest">#FF232A35</item>
+        <item name="colorOutline">#FF3A4454</item>
+        <item name="colorOutlineVariant">@color/contour</item>
+        <item name="android:statusBarColor">@color/fond_app</item>
+        <item name="android:navigationBarColor">#FF0F1319</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowBackground">@color/fond_app</item>
+
+        <!-- Police -->
+        <item name="android:fontFamily">@font/poppins</item>
+        <item name="fontFamily">@font/poppins</item>
+        <item name="textAppearanceHeadlineSmall">@style/Texte.TitreGrand</item>
+        <item name="textAppearanceTitleLarge">@style/Texte.TitreL</item>
+        <item name="textAppearanceTitleMedium">@style/Texte.TitreM</item>
+        <item name="textAppearanceTitleSmall">@style/Texte.TitreS</item>
+        <item name="textAppearanceBodyLarge">@style/Texte.CorpsL</item>
+        <item name="textAppearanceBodyMedium">@style/Texte.CorpsM</item>
+        <item name="textAppearanceBodySmall">@style/Texte.CorpsS</item>
+        <item name="textAppearanceLabelLarge">@style/Texte.EtiquetteL</item>
+        <item name="textAppearanceLabelMedium">@style/Texte.EtiquetteM</item>
+        <item name="textAppearanceLabelSmall">@style/Texte.EtiquetteS</item>
+        <item name="materialAlertDialogTheme">@style/Dialogue</item>
     </style>
+
+    <!-- Écran d'ouverture : fond sombre, l'animation dessine le logo -->
+    <style name="Theme.VideoTraducteur.Ouverture">
+        <item name="android:windowBackground">@color/fond_app</item>
+        <item name="android:navigationBarColor">@color/fond_app</item>
+    </style>
+
+    <style name="Dialogue" parent="ThemeOverlay.Material3.MaterialAlertDialog">
+        <item name="android:fontFamily">@font/poppins</item>
+        <item name="fontFamily">@font/poppins</item>
+        <item name="colorSurface">@color/fond_carte_haute</item>
+        <item name="colorPrimary">@color/accent</item>
+    </style>
+
+    <style name="Texte.TitreGrand" parent="TextAppearance.Material3.HeadlineSmall"><item name="fontFamily">@font/poppins</item><item name="android:fontFamily">@font/poppins</item></style>
+    <style name="Texte.TitreL" parent="TextAppearance.Material3.TitleLarge"><item name="fontFamily">@font/poppins</item><item name="android:fontFamily">@font/poppins</item></style>
+    <style name="Texte.TitreM" parent="TextAppearance.Material3.TitleMedium"><item name="fontFamily">@font/poppins</item><item name="android:fontFamily">@font/poppins</item></style>
+    <style name="Texte.TitreS" parent="TextAppearance.Material3.TitleSmall"><item name="fontFamily">@font/poppins</item><item name="android:fontFamily">@font/poppins</item></style>
+    <style name="Texte.CorpsL" parent="TextAppearance.Material3.BodyLarge"><item name="fontFamily">@font/poppins</item><item name="android:fontFamily">@font/poppins</item></style>
+    <style name="Texte.CorpsM" parent="TextAppearance.Material3.BodyMedium"><item name="fontFamily">@font/poppins</item><item name="android:fontFamily">@font/poppins</item></style>
+    <style name="Texte.CorpsS" parent="TextAppearance.Material3.BodySmall"><item name="fontFamily">@font/poppins</item><item name="android:fontFamily">@font/poppins</item></style>
+    <style name="Texte.EtiquetteL" parent="TextAppearance.Material3.LabelLarge"><item name="fontFamily">@font/poppins</item><item name="android:fontFamily">@font/poppins</item></style>
+    <style name="Texte.EtiquetteM" parent="TextAppearance.Material3.LabelMedium"><item name="fontFamily">@font/poppins</item><item name="android:fontFamily">@font/poppins</item></style>
+    <style name="Texte.EtiquetteS" parent="TextAppearance.Material3.LabelSmall"><item name="fontFamily">@font/poppins</item><item name="android:fontFamily">@font/poppins</item></style>
 </resources>

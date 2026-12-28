@@ -8,7 +8,12 @@ import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.graphics.LinearGradient
+import android.graphics.Shader
 import android.provider.Settings
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.speech.tts.TextToSpeech
 import android.view.View
 import android.widget.ImageView
@@ -154,6 +159,7 @@ class MainActivity : AppCompatActivity() {
         initConnexion()
         initAide()
         initNavigation()
+        titreEnDegrade()
     }
 
     /** Onglets du bas : Traduire, Réglages, Aide. */
@@ -545,15 +551,15 @@ class MainActivity : AppCompatActivity() {
         if (TraductionService.enMarche) {
             btnDemarrer.text = "Arrêter la traduction"
             btnDemarrer.setIconResource(R.drawable.ic_stop)
-            txtPuce.text = "● Traduction active"
+            puce("Traduction active", 0xFFF472B6.toInt())
             txtEtat.text = "Ouvrez votre film : les sous-titres et la voix suivent."
         } else {
             btnDemarrer.text = "Démarrer la traduction"
             btnDemarrer.setIconResource(R.drawable.ic_lecture)
-            txtPuce.text = when {
-                !toutPret -> "● Préparation à terminer"
-                prefs.enLigne && prefs.cleApi.isNotBlank() -> "● Prêt · IA en ligne"
-                else -> "● Prêt · hors ligne"
+            when {
+                !toutPret -> puce("Préparation à terminer", 0xFFFBBF24.toInt())
+                prefs.enLigne && prefs.cleApi.isNotBlank() -> puce("Prêt · IA en ligne", 0xFF4ADE80.toInt())
+                else -> puce("Prêt · hors ligne", 0xFF4ADE80.toInt())
             }
             if (!telechargementEnCours) {
                 txtEtat.text = if (toutPret) {
@@ -566,6 +572,26 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun coche(ok: Boolean) = if (ok) "✅" else "⬜"
+
+    /** Pastille d'état de l'en-tête, avec un point de couleur. */
+    private fun puce(texte: String, couleur: Int) {
+        val sp = SpannableString("●  $texte")
+        sp.setSpan(ForegroundColorSpan(couleur), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        txtPuce.text = sp
+    }
+
+    /** Titre de l'en-tête en dégradé aux couleurs du logo. */
+    private fun titreEnDegrade() {
+        val titre: TextView = findViewById(R.id.txtTitre)
+        titre.post {
+            titre.paint.shader = LinearGradient(
+                0f, 0f, titre.width.toFloat(), 0f,
+                intArrayOf(0xFF60A5FA.toInt(), 0xFFA78BFA.toInt(), 0xFFF472B6.toInt(), 0xFFFDBA74.toInt()),
+                null, Shader.TileMode.CLAMP,
+            )
+            titre.invalidate()
+        }
+    }
 
     /** Vérifie chaque étape dans l'ordre, puis lance la capture. */
     private fun demarrer() {
