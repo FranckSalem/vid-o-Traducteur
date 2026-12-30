@@ -11,8 +11,8 @@ android {
         applicationId = "com.francksalem.videotraducteur"
         minSdk = 29          // Android 10 : nécessaire pour capter le son des autres applis
         targetSdk = 34
-        versionCode = 9
-        versionName = "5.0"
+        versionCode = 10
+        versionName = "5.1"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")

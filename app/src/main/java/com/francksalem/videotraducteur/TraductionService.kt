@@ -284,7 +284,9 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
     /** Atténuation d'Android (le film baisse quand on prend la « main » sur le son). */
     private fun appliquerModeVideo() {
         val baisser = when (prefs.modeVideo) {
-            Prefs.VIDEO_DOUBLAGE_FORT, Prefs.VIDEO_TOUJOURS_BAS -> true
+            // Le volume du film est déjà baissé : inutile d'atténuer aussi le son capté.
+            Prefs.VIDEO_DOUBLAGE_FORT -> voix?.canal != VoixFrancaise.CANAL_FORT
+            Prefs.VIDEO_TOUJOURS_BAS -> true
             Prefs.VIDEO_BAS_PENDANT_VOIX -> voixEnCours
             else -> false
         }
@@ -335,6 +337,7 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
                 val fortVoix = ((maxA * prefs.volumeVoix + 50) / 100).coerceIn(1, maxA)
                 am.setStreamVolume(AudioManager.STREAM_ALARM, fortVoix, 0)
                 voix?.canal = VoixFrancaise.CANAL_FORT
+                appliquerModeVideo()
             } catch (e: Exception) {
                 Log.w(TAG, "volumes", e)
                 voix?.canal = VoixFrancaise.CANAL_MEDIA
@@ -511,7 +514,7 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
                 if (n < octets.size) segment.write(octets, n, octets.size - n)
                 sous.clear()
                 sous.addAll(restants)
-                if (n < parSeconde * 6 / 10) return
+                if (n < parSeconde) return // moins d'une seconde : trop court pour être compris
                 val partie = octets.copyOfRange(0, n)
                 if (!aDeLaParole(partie)) return
                 val texte = pris.joinToString(" ") { it.texte }.trim()
@@ -530,7 +533,7 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
                     sous.add(SousSegment(segment.size(), texte, loc))
                     dernierFinal = SystemClock.elapsedRealtime()
                     if (apercu && texte.isNotBlank()) main.post { apercuFinal(texte) }
-                    if (segment.size() >= parSeconde * 7 / 2) envoyer(segment.size())
+                    if (segment.size() >= parSeconde * 9 / 2) envoyer(segment.size())
                 } else if (texte.isNotBlank()) {
                     main.post { surFinaleHorsLigne(texte, loc) }
                 }
@@ -589,10 +592,10 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
                     val duree = segment.size().toFloat() / parSeconde
                     when {
                         // Petit silence après une réplique : on l'envoie.
-                        sous.isNotEmpty() && dernierPartiel.isEmpty() && maintenant - dernierFinal > 1_200 ->
+                        sous.isNotEmpty() && dernierPartiel.isEmpty() && maintenant - dernierFinal > 1_500 ->
                             envoyer(segment.size())
                         // Longue tirade : on coupe.
-                        duree >= 9f -> {
+                        duree >= 10f -> {
                             if (dernierPartiel.isNotEmpty()) {
                                 finVosk(reco.finalResult, ia)
                                 dernierPartiel = ""
@@ -655,7 +658,7 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
 
     /**
      * Rehausse automatique : le film baissé arrive faible, on le remonte
-     * (jusqu'à ×10) avant la reconnaissance, sans toucher à ce que vous entendez.
+     * (jusqu'à ×6, avec limiteur doux) avant la reconnaissance, sans toucher à ce que vous entendez.
      */
     private fun rehausser(b: ByteArray, n: Int) {
         var max = 0
@@ -667,12 +670,14 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
         }
         crete = if (max > crete) max.toFloat() else crete * 0.97f + max * 0.03f
         if (crete < 250f) return // silence : on n'amplifie pas le souffle
-        val vise = (14000f / crete).coerceIn(1f, 10f)
+        val vise = (12000f / crete).coerceIn(1f, 6f)
         gain = gain * 0.8f + vise * 0.2f
         if (gain <= 1.05f) return
         i = 0
         while (i + 1 < n) {
-            val v = (echantillon(b, i) * gain).toInt().coerceIn(-32768, 32767)
+            // Limiteur doux : au lieu d'écrêter (son abîmé), on arrondit les pics.
+            val x = echantillon(b, i) * gain / 32768.0
+            val v = (kotlin.math.tanh(x) * 32767.0).toInt().coerceIn(-32768, 32767)
             b[i] = (v and 0xFF).toByte()
             b[i + 1] = ((v shr 8) and 0xFF).toByte()
             i += 2
@@ -710,7 +715,10 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
         val o = overlay ?: return
         when {
             !iaAudio -> o.pastille("Hors ligne · ${langueVosk.nom.lowercase()}", 0xB3FFFFFF.toInt())
-            r == null -> o.pastille("IA en ligne", 0xFF86EFAC.toInt())
+            r == null -> {
+                val l = langueStable?.let { Langues.nomDetecte(it) }.orEmpty()
+                o.pastille(if (l.isBlank()) "IA en ligne" else "IA · $l", 0xFF86EFAC.toInt())
+            }
             r.etat == TraducteurEnLigne.Etat.OK -> {
                 val l = Langues.nomDetecte(r.langue)
                 val cnx = enLigne?.resumeConnexion(r.forme).orEmpty()
@@ -823,15 +831,20 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
             tour.localFini = true
         }
 
+        // Film déjà en français : une réplique sur 3 suffit pour voir si la langue change.
+        val francais = langueStable == "fr" && langue.code == Langues.AUTO
+        if (francais) segmentsFrancais++
+        val interroger = !francais || segmentsFrancais % 3 == 0
+
         // Course n° 2 : l'IA (si joignable)
-        if (ia.disponible()) {
-            val indice = if (langue.code == Langues.AUTO) null else langue.code
+        if (ia.disponible() && interroger) {
+            val indice = if (langue.code == Langues.AUTO) langueStable else langue.code
             ia.traduire(forme, pcm, frequence, textePropre ?: texteVosk, indice, contexte.toList(), locuteur) { r ->
                 main.post { reponseIA(tour, r) }
             }
         } else {
             tour.iaFinie = true
-            majPastilleHorsLigne()
+            if (interroger) majPastilleHorsLigne()
         }
         main.postDelayed({ avancer() }, delai + 20)
         main.postDelayed({ avancer() }, tour.limiteDure - maintenant + 20)
@@ -842,9 +855,14 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
         if (!enMarche) return
         majPastille(r)
         if (r.etat == TraducteurEnLigne.Etat.OK) {
-            if (!r.langue.isNullOrBlank()) derniereLangue = r.langue
+            if (!r.langue.isNullOrBlank()) {
+                derniereLangue = r.langue
+                // Seule l'écoute du son compte pour reconnaître la langue (pas le texte).
+                if (r.forme != TraducteurEnLigne.Forme.TEXTE && r.certitude != "basse") voterLangue(r.langue)
+            }
             val fr = r.texte.orEmpty().trim()
-            if (fr.isEmpty() || fr == "-") {
+            if (fr.isEmpty() || fr == "-" || r.certitude == "basse") {
+                // Paroles mal comprises : mieux vaut se taire que dire autre chose.
                 tour.iaSansParole = true
             } else if (r.langue == "fr") {
                 // On parle déjà français : sous-titre seulement, pas de doublage.
@@ -912,9 +930,31 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
 
     /** Le texte reconnu hors ligne a-t-il un sens (bonne langue) pour servir de secours ? */
     private fun secoursPossible(): Boolean = when {
-        langue.code == langueVosk.code -> true
-        langue.code == Langues.AUTO -> derniereLangue == null || derniereLangue == langueVosk.code
+        // Langue choisie par l'utilisateur et modèle du téléphone dans cette langue : fiable.
+        langue.code != Langues.AUTO && langue.code == langueVosk.code -> true
+        // Détection automatique : seulement quand l'IA a CONFIRMÉ (plusieurs fois) que le
+        // film parle la langue du modèle du téléphone. Sinon, ses mots seraient du hasard.
+        langue.code == Langues.AUTO -> langueStable == langueVosk.code
         else -> false
+    }
+
+    /** Dernières langues entendues par l'IA (sur le son), pour stabiliser la détection. */
+    private val votesLangue = ArrayDeque<String>()
+    private var langueStable: String? = null
+    private var francaisSignale = false
+    private var segmentsFrancais = 0
+
+    private fun voterLangue(code: String) {
+        votesLangue.addLast(code)
+        while (votesLangue.size > 5) votesLangue.removeFirst()
+        val (meilleure, nombre) = votesLangue.groupingBy { it }.eachCount().maxByOrNull { it.value }?.toPair() ?: return
+        val avant = langueStable
+        langueStable = if (nombre >= 3) meilleure else langueStable
+        if (langueStable != avant && langueStable != null) majPastille(null)
+        if (langueStable == "fr" && !francaisSignale) {
+            francaisSignale = true
+            overlay?.statut("Ce film est déjà en français : pas de doublage.")
+        }
     }
 
     /** Réplique finale : affichée (couleur de la personne), gardée en contexte, puis dite. */

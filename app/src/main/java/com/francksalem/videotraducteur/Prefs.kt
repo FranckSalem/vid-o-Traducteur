@@ -67,6 +67,16 @@ class Prefs(context: Context) {
         get() = sp.getString(K_MODELE_VARIANTE, "") ?: ""
         set(v) = sp.edit().putString(K_MODELE_VARIANTE, v).apply()
 
+    /** Modèle IA retenu pour écouter le son (souvent différent de celui du texte). */
+    var modeleAudio: String
+        get() = sp.getString(K_MODELE_AUDIO, "") ?: ""
+        set(v) = sp.edit().putString(K_MODELE_AUDIO, v).apply()
+
+    /** Réglage de « réflexion » accepté par chaque modèle (« modèle=n;modèle2=m »). */
+    var variantes: String
+        get() = sp.getString(K_VARIANTES, "") ?: ""
+        set(v) = sp.edit().putString(K_VARIANTES, v).apply()
+
     /** Nombre maximum de lignes de sous-titres (1 à 4). */
     var lignesMax: Int
         get() = sp.getInt(K_LIGNES, 2)
@@ -156,6 +166,8 @@ class Prefs(context: Context) {
         const val K_VOL_ALARME_AVANT = "vol_alarme_avant"
         const val K_QUALITE = "qualite_en_ligne"
         const val K_VARIANTE = "variante_reflexion"
+        const val K_MODELE_AUDIO = "modele_ia_audio"
+        const val K_VARIANTES = "variantes_reflexion"
         const val K_MODELE_VARIANTE = "modele_variante"
     }
 }

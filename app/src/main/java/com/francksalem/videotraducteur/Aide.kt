@@ -51,7 +51,9 @@ object Aide {
             "allemand, italien, russe, chinois, japonais, coréen, hindi, turc, néerlandais, " +
             "polonais, ukrainien, vietnamien, persan, catalan.\n\n" +
             "• Arabe, swahili, lingala, indonésien, thaï : seulement avec l'IA en ligne.\n\n" +
-            "• Si le film est déjà en français, il n'y a pas de doublage.",
+            "• Si le film est déjà en français, il n'y a pas de doublage.\n\n" +
+            "• Conseil : quand vous connaissez la langue du film, choisissez-la plutôt que la détection " +
+            "automatique : la traduction est plus juste dès la première réplique.",
 
         "Mode en ligne (IA) et clé Gemini" to
             "• L'IA Gemini de Google écoute le son du film : elle comprend mieux les paroles, " +
@@ -78,6 +80,23 @@ object Aide {
             "Qualité maximale.\n\n" +
             "• Consommation : environ 5 à 10 Mo par heure de film en mode normal, beaucoup moins " +
             "en économie.",
+
+        "Si la traduction ne correspond pas au film" to
+            "• Choisissez la vraie langue du film dans l'onglet Traduire (par exemple « Chinois » pour " +
+            "un film chinois en version originale). C'est le réglage le plus important : l'IA et la " +
+            "reconnaissance du téléphone écoutent alors la bonne langue.\n\n" +
+            "• « Détection automatique » marche aussi, mais il faut quelques répliques pour que la " +
+            "langue soit reconnue avec certitude : au début, l'application attend l'IA au lieu de " +
+            "deviner. La langue reconnue s'affiche en haut du bandeau (touchez-le).\n\n" +
+            "• Si le film est déjà en français (« Version française », VF), il n'y a rien à doubler : " +
+            "l'application l'indique et reste silencieuse.\n\n" +
+            "• Quand la musique ou les bruits couvrent les paroles, l'IA préfère se taire plutôt que " +
+            "de dire autre chose.\n\n" +
+            "• Pour voir ce que l'IA a entendu : Réglages › Sous-titres › « Afficher aussi la langue " +
+            "d'origine ».\n\n" +
+            "• Enregistrement d'écran : Android ne permet qu'une seule capture du son à la fois. " +
+            "Lancer l'enregistreur d'écran arrête Vidéo Traducteur ; pour montrer l'application, " +
+            "filmez l'écran avec un autre téléphone.",
 
         "Si la voix ne parle pas" to
             "• Réglages › Voix française › « Tester la voix française ».\n\n" +

@@ -44,6 +44,7 @@ class TraducteurEnLigne(private val prefs: Prefs) {
         val original: String? = null,
         val langue: String? = null,
         val genre: String? = null,
+        val certitude: String? = null,
         val forme: Forme = Forme.AUDIO,
         val dureeMs: Long = 0,
     )
@@ -279,12 +280,19 @@ class TraducteurEnLigne(private val prefs: Prefs) {
     // -------------------------------------------------------------------------------------
 
     private fun appeler(cle: String, consigne: String, parties: JSONArray, forme: Forme): Resultat {
-        val modeles = (listOf(prefs.modele) + MODELES).filter { it.isNotBlank() }.distinct()
+        val audio = forme != Forme.TEXTE
+        val retenu = if (audio) prefs.modeleAudio else prefs.modele
+        val liste = if (audio) MODELES_AUDIO else MODELES
+        val modeles = (listOf(retenu) + liste).filter { it.isNotBlank() }.distinct()
         var dernier = Resultat(null, Etat.ERREUR, "aucun modèle", forme = forme)
         for (m in modeles) {
             val r = requete(cle, m, consigne, parties, forme)
             if (r.etat == Etat.OK) {
-                if (prefs.modele != m) prefs.modele = m
+                if (audio) {
+                    if (prefs.modeleAudio != m) prefs.modeleAudio = m
+                } else if (prefs.modele != m) {
+                    prefs.modele = m
+                }
                 return r
             }
             dernier = r
@@ -323,8 +331,21 @@ class TraducteurEnLigne(private val prefs: Prefs) {
         return config
     }
 
-    private fun varianteDepart(modele: String): Int =
-        if (prefs.modeleVariante == modele) prefs.variante.coerceIn(0, NB_VARIANTES - 1) else 0
+    private val variantes = java.util.concurrent.ConcurrentHashMap<String, Int>().apply {
+        prefs.variantes.split(';').forEach {
+            val k = it.substringBefore('=', "")
+            val v = it.substringAfter('=', "").toIntOrNull()
+            if (k.isNotBlank() && v != null) put(k, v)
+        }
+    }
+
+    private fun varianteDepart(modele: String): Int = (variantes[modele] ?: 0).coerceIn(0, NB_VARIANTES - 1)
+
+    private fun retenirVariante(modele: String, variante: Int) {
+        if (variantes[modele] == variante) return
+        variantes[modele] = variante
+        prefs.variantes = variantes.entries.joinToString(";") { "${it.key}=${it.value}" }
+    }
 
     private fun requete(cle: String, modele: String, consigne: String, parties: JSONArray, forme: Forme): Resultat {
         var variante = varianteDepart(modele)
@@ -332,10 +353,7 @@ class TraducteurEnLigne(private val prefs: Prefs) {
         while (variante < NB_VARIANTES) {
             val r = requeteVariante(cle, modele, consigne, parties, forme, variante)
             if (r.etat == Etat.OK) {
-                if (prefs.modeleVariante != modele || prefs.variante != variante) {
-                    prefs.modeleVariante = modele
-                    prefs.variante = variante
-                }
+                retenirVariante(modele, variante)
                 return r
             }
             dernier = r
@@ -456,6 +474,7 @@ class TraducteurEnLigne(private val prefs: Prefs) {
                 original = o.optString("original", "").trim(),
                 langue = o.optString("langue", "").trim().lowercase().take(5),
                 genre = o.optString("genre", "").trim().lowercase(),
+                certitude = o.optString("certitude", "").trim().lowercase(),
                 forme = forme,
             )
         } catch (_: Exception) {
@@ -473,7 +492,20 @@ class TraducteurEnLigne(private val prefs: Prefs) {
         private val JSON = "application/json; charset=utf-8".toMediaType()
         private const val NB_VARIANTES = 5
 
-        /** Modèles essayés dans l'ordre (le premier qui marche est retenu). */
+        /**
+         * Pour écouter le son : modèles « Flash », meilleurs pour comprendre la parole dans
+         * toutes les langues (les « Lite » se trompent plus souvent de langue).
+         */
+        val MODELES_AUDIO = listOf(
+            "gemini-flash-latest",
+            "gemini-3.5-flash",
+            "gemini-2.5-flash",
+            "gemini-flash-lite-latest",
+            "gemini-3.5-flash-lite",
+            "gemini-2.5-flash-lite",
+        )
+
+        /** Pour traduire du texte : modèles « Lite », plus rapides. */
         val MODELES = listOf(
             "gemini-flash-lite-latest",
             "gemini-3.5-flash-lite",
@@ -487,13 +519,17 @@ class TraducteurEnLigne(private val prefs: Prefs) {
         private const val JSON_ATTENDU =
             "Réponds UNIQUEMENT avec ce JSON : " +
                 "{\"langue\":\"code ISO 639-1\",\"original\":\"phrase d'origine\",\"francais\":\"traduction\"," +
-                "\"genre\":\"homme|femme|inconnu\"}"
+                "\"genre\":\"homme|femme|inconnu\",\"certitude\":\"haute|moyenne|basse\"}. " +
+                "« certitude » dit si tu as clairement compris les paroles : mets « basse » si le son est " +
+                "confus, couvert par la musique ou les bruits."
 
         private const val CONSIGNE_AUDIO =
             "Tu es l'interprète d'un doublage de film en direct vers le français. Tu reçois un court " +
                 "extrait sonore d'un film et les répliques précédentes. " +
-                "1) Reconnais la langue parlée (n'importe quelle langue). " +
-                "2) Transcris fidèlement ce qui est dit. " +
+                "1) Reconnais la langue réellement parlée (n'importe quelle langue). Si une langue du film " +
+                "t'est indiquée, c'est la plus probable : ne change que si tu l'entends clairement. " +
+                "2) Transcris fidèlement ce qui est dit, mot pour mot. N'INVENTE JAMAIS de paroles : si tu " +
+                "n'entends pas clairement, laisse \"francais\" vide plutôt que de deviner. " +
                 "3) Traduis en français naturel et parlé, fidèle au sens et au ton (familier, ému, " +
                 "ironique, en colère…), en t'aidant du contexte : qui parle à qui, tu ou vous, accords " +
                 "masculin/féminin, noms propres. Garde une traduction courte, facile à dire à voix haute. " +
