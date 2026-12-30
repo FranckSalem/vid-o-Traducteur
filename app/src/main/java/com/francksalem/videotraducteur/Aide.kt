@@ -13,6 +13,19 @@ object Aide {
             "« Tout l'écran » puis « Commencer ». Rien n'est enregistré : l'application écoute " +
             "seulement le son du film. Ouvrez ensuite votre film (Moviebox, YouTube, navigateur…).",
 
+        "Interprète en direct (recommandé)" to
+            "• En mode En ligne, l'application utilise l'interprète en direct de Google " +
+            "(Gemini Live Translate), fait pour l'interprétation simultanée. Il écoute TOUT le film " +
+            "en continu et dit tout en français, dans l'ordre, sans sauter de répliques.\n\n" +
+            "• Il reconnaît la langue tout seul (plus de 70 langues, dont le chinois), dès les " +
+            "premiers mots. Inutile de la choisir dans la liste. Si le film parle déjà français, il se tait.\n\n" +
+            "• Sa voix française imite celle des acteurs (homme, femme, ton). Pour la voix du " +
+            "téléphone à la place : Réglages › Voix.\n\n" +
+            "• Il demande une bonne connexion (4G ou Wi-Fi) : environ 250 Mo par heure de film, " +
+            "un peu moins avec Réglages › Connexion › Économie.\n\n" +
+            "• S'il n'est pas disponible avec votre clé, l'application passe toute seule en " +
+            "traduction réplique par réplique (le bandeau l'indique). Le bouton « Tester » dit s'il marche.",
+
         "Le bandeau de sous-titres" to
             "• Il montre seulement la phrase en cours : en jaune pendant l'écoute, en couleur quand " +
             "la phrase est terminée.\n\n" +
@@ -82,7 +95,9 @@ object Aide {
             "en économie.",
 
         "Si la traduction ne correspond pas au film" to
-            "• Choisissez la vraie langue du film dans l'onglet Traduire (par exemple « Chinois » pour " +
+            "• Vérifiez que « Interprète en direct » est activé (onglet Traduire, mode En ligne) : " +
+            "c'est le mode le plus fidèle. Le bandeau affiche « Interprète en direct » quand il marche.\n\n" +
+            "• En traduction réplique par réplique : choisissez la vraie langue du film dans l'onglet Traduire (par exemple « Chinois » pour " +
             "un film chinois en version originale). C'est le réglage le plus important : l'IA et la " +
             "reconnaissance du téléphone écoutent alors la bonne langue.\n\n" +
             "• « Détection automatique » marche aussi, mais il faut quelques répliques pour que la " +
@@ -115,8 +130,9 @@ object Aide {
 
         "Données et confidentialité" to
             "• Hors ligne, tout reste sur le téléphone.\n\n" +
-            "• En ligne, les courts extraits sonores du film (ou les phrases reconnues) sont envoyés " +
-            "à l'IA de Google pour être traduits.\n\n" +
+            "• En ligne, le son du film est envoyé à l'IA de Google pour être traduit : en continu " +
+            "avec l'interprète en direct, ou par courts extraits en traduction réplique par réplique.\n\n" +
+            "• Le micro n'est jamais utilisé : seul le son interne du téléphone est écouté.\n\n" +
             "• Rien n'est enregistré par l'application.",
     )
 }

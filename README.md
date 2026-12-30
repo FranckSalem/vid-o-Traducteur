@@ -38,6 +38,20 @@ des autres applications).
 | Afficher | Fenêtre flottante `TYPE_APPLICATION_OVERLAY` | non |
 | Lire à voix haute | Synthèse vocale Android (`TextToSpeech`, voix française) | non |
 
+## Version 6
+
+- **Interprète en direct** (Gemini Live Translate, `InterpreteDirect.kt`) : le son du film part en
+  continu par WebSocket ; Gemini renvoie la voix française (24 kHz, imite les acteurs), le texte
+  français et le texte d'origine avec sa langue. Plus de découpage : rien n'est sauté.
+  Modèles : `gemini-4-live-translate`, puis `gemini-3.5-live-translate-preview`. Reconnexion
+  automatique, son gardé pendant la reconnexion, passage en 8 kHz si la connexion est lente,
+  repli automatique sur la traduction réplique par réplique si l'interprète est indisponible.
+- `LecteurDirect.kt` : lecture de la voix de l'interprète (canal fort en doublage, amplification,
+  légère accélération en cas de retard au lieu de sauter des phrases).
+- Réplique par réplique : le son n'est plus jeté quand la reconnaissance du téléphone ne
+  comprend pas la langue, plus d'abandon quand l'IA est occupée, attente du quota au plus juste,
+  délais plus longs, voix qui accélère au lieu de sauter, langue reconnue plus vite.
+
 ## Version 5
 
 - **Logo** de l'application (icône adaptative, version monochrome pour les icônes à thème).

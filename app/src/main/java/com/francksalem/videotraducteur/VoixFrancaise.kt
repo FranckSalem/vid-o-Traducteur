@@ -231,7 +231,7 @@ class VoixFrancaise(
     }
 
     /** Voix, hauteur et vitesse pour la personne [locuteur] (genre donné par l'IA si connu). */
-    private fun reglerPour(t: TextToSpeech, locuteur: Int, genre: String?, enRetard: Boolean) {
+    private fun reglerPour(t: TextToSpeech, locuteur: Int, genre: String?, retard: Int) {
         val k = locuteur.coerceAtLeast(0)
         if (prefs.voixParPersonne && voixFr.size > 1) {
             val v = voixFr[k % voixFr.size]
@@ -247,7 +247,7 @@ class VoixFrancaise(
         }
         t.setPitch(hauteur)
         // Conversation rapide : la voix parle un peu plus vite pour suivre le film.
-        t.setSpeechRate(prefs.debit * (if (enRetard) 1.15f else 1f))
+        t.setSpeechRate(prefs.debit * (1f + 0.08f * retard.coerceIn(0, 5)))
     }
 
     private fun nomMoteur(): String = when {
@@ -282,10 +282,11 @@ class VoixFrancaise(
             aRedire = texte // sera dit dès que la voix sera prête
             return
         }
-        // Si la voix prend du retard sur le film, on saute les phrases en attente.
+        // Si la voix prend du retard sur le film, elle parle plus vite (au lieu de sauter
+        // des phrases) ; on ne vide la file qu'en cas de très gros retard.
         val retard = enSynthese.size + aJouer.size + enDirect.size + (if (lecteur != null) 1 else 0)
-        if (retard >= 3) viderAttente()
-        reglerPour(t, locuteur, genre, enRetard = retard >= 1)
+        if (retard >= 7) viderAttente()
+        reglerPour(t, locuteur, genre, retard = if (retard >= 7) 0 else retard)
         val id = "phrase${compteur++}"
         if (modeDirect) {
             parlerDirect(texte, id)

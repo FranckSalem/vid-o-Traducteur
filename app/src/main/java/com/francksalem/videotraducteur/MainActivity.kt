@@ -48,6 +48,15 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val PHRASE_TEST = "Bonjour ! La voix française de Vidéo Traducteur fonctionne."
         private const val LIEN_CLE = "https://aistudio.google.com/apikey"
+
+        /** Le test de l'interprète n'a besoin de rien recevoir. */
+        private val ECOUTEUR_VIDE = object : InterpreteDirect.Ecouteur {
+            override fun surEtat(etat: InterpreteDirect.Etat, detail: String?) {}
+            override fun surOriginal(texte: String, langue: String?) {}
+            override fun surTraduction(texte: String) {}
+            override fun surVoix(pcm: ByteArray) {}
+            override fun surFinTour() {}
+        }
     }
 
     private lateinit var prefs: Prefs
@@ -240,7 +249,7 @@ class MainActivity : AppCompatActivity() {
             zone.visibility = if (enLigne) View.VISIBLE else View.GONE
             val l = Langues.parCode(prefs.langue)
             explication.text = when {
-                enLigne -> "L'IA écoute le son, reconnaît la langue et garde le sens. Elle s'adapte aux connexions faibles."
+                enLigne -> "L'IA écoute le son du film, reconnaît la langue toute seule et garde le sens de chaque réplique."
                 !l.horsLignePossible -> "⚠️ « ${l.nom} » demande le mode En ligne (IA)."
                 else -> "Sans internet : ${l.nom.lowercase()} → français, directement sur le téléphone."
             }
@@ -273,6 +282,10 @@ class MainActivity : AppCompatActivity() {
         edtCle.setText(prefs.cleApi)
         edtCle.doAfterTextChanged { prefs.cleApi = it?.toString()?.trim() ?: "" }
 
+        val swDirect: MaterialSwitch = findViewById(R.id.swDirect)
+        swDirect.isChecked = prefs.modeDirect
+        swDirect.setOnCheckedChangeListener { _, coche -> prefs.modeDirect = coche }
+
         findViewById<MaterialButton>(R.id.btnObtenirCle).setOnClickListener {
             MaterialAlertDialogBuilder(this)
                 .setTitle("Clé Gemini gratuite")
@@ -301,14 +314,31 @@ class MainActivity : AppCompatActivity() {
             txtTestCle.text = "Test en cours…"
             val testeur = testeurCle ?: TraducteurEnLigne(prefs).also { testeurCle = it }
             testeur.tester { r ->
-                runOnUiThread {
-                    txtTestCle.text = if (r.etat == TraducteurEnLigne.Etat.OK) {
-                        val s = String.format(Locale.FRANCE, "%.1f", r.dureeMs / 1000f)
-                        "✅ Ça marche (${prefs.modele}, réponse en $s s). Exemple : « ${r.texte} »"
-                    } else {
-                        "⚠️ " + TraducteurEnLigne.messageEtat(r)
-                    }
+                val repliques = if (r.etat == TraducteurEnLigne.Etat.OK) {
+                    val s = String.format(Locale.FRANCE, "%.1f", r.dureeMs / 1000f)
+                    "✅ Ça marche (${prefs.modele}, réponse en $s s). Exemple : « ${r.texte} »"
+                } else {
+                    "⚠️ " + TraducteurEnLigne.messageEtat(r)
                 }
+                runOnUiThread { txtTestCle.text = "$repliques\nInterprète en direct : test en cours…" }
+                // Deuxième test : l'interprète en direct (Gemini Live Translate).
+                Thread {
+                    val essai = InterpreteDirect(prefs, ECOUTEUR_VIDE)
+                    val (modele, raison) = try {
+                        essai.tester()
+                    } catch (e: Exception) {
+                        Pair(null, e.message ?: "erreur")
+                    } finally {
+                        essai.arreter()
+                    }
+                    runOnUiThread {
+                        txtTestCle.text = repliques + "\n" + if (modele != null) {
+                            "✅ Interprète en direct disponible ($modele)."
+                        } else {
+                            "⚠️ Interprète en direct indisponible ($raison) : la traduction réplique par réplique sera utilisée."
+                        }
+                    }
+                }.start()
             }
         }
     }
@@ -321,6 +351,10 @@ class MainActivity : AppCompatActivity() {
         val swVoixPersonne: MaterialSwitch = findViewById(R.id.swVoixPersonne)
         swVoixPersonne.isChecked = prefs.voixParPersonne
         swVoixPersonne.setOnCheckedChangeListener { _, coche -> prefs.voixParPersonne = coche }
+
+        val swVoixIA: MaterialSwitch = findViewById(R.id.swVoixIA)
+        swVoixIA.isChecked = prefs.voixIA
+        swVoixIA.setOnCheckedChangeListener { _, coche -> prefs.voixIA = coche }
 
         val lblForce: TextView = findViewById(R.id.lblForce)
         val slForce: Slider = findViewById(R.id.slForce)

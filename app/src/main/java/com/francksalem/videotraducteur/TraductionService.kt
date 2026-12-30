@@ -126,6 +126,19 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
     private var crete = 0f
     private val locuteurs = Locuteurs()
 
+    // Interprète en direct (Gemini Live Translate) : écoute continue, rien n'est sauté.
+    @Volatile private var direct: InterpreteDirect? = null
+    private var lecteurDirect: LecteurDirect? = null
+    @Volatile private var directActif = false
+    private var directIndisponible = false
+    private val frDirect = StringBuilder()
+    private val origDirect = StringBuilder()
+    private val aDireDirect = StringBuilder()
+    private var langueDirect: String? = null
+    private var francaisDirectSignale = false
+    private var effacerDirect: Runnable? = null
+    private var minuterieDire: Runnable? = null
+
     private val remplissage = setOf("the", "a", "an", "uh", "um", "huh", "oh", "and", "but", "so", "i", "hmm", "mm", "yeah")
 
     override fun onCreate() {
@@ -239,6 +252,7 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
         getSystemService(AudioManager::class.java)?.registerAudioDeviceCallback(ecouteurAppareils, main)
         surveillerReseau()
         if (iaAudio) enLigne?.prechauffer()
+        majDirect()
 
         threadAudio = Thread({ boucleAudio(mp) }, "capture-audio").also { it.start() }
     }
@@ -337,14 +351,17 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
                 val fortVoix = ((maxA * prefs.volumeVoix + 50) / 100).coerceIn(1, maxA)
                 am.setStreamVolume(AudioManager.STREAM_ALARM, fortVoix, 0)
                 voix?.canal = VoixFrancaise.CANAL_FORT
+                lecteurDirect?.canal = VoixFrancaise.CANAL_FORT
                 appliquerModeVideo()
             } catch (e: Exception) {
                 Log.w(TAG, "volumes", e)
                 voix?.canal = VoixFrancaise.CANAL_MEDIA
+                lecteurDirect?.canal = VoixFrancaise.CANAL_MEDIA
             }
         } else {
             restaurerVolumes(this, prefs)
             voix?.canal = VoixFrancaise.CANAL_MEDIA
+            lecteurDirect?.canal = VoixFrancaise.CANAL_MEDIA
         }
     }
 
@@ -562,6 +579,18 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
                 }
 
                 rehausser(tampon, n)
+
+                // Interprète en direct : tout le son part, en continu. Rien n'est découpé.
+                val d = direct
+                if (directActif && d != null) {
+                    d.envoyer(tampon, n, frequence)
+                    if (segment.size() > 0) {
+                        segment.reset()
+                        sous.clear()
+                    }
+                    continue
+                }
+
                 val ia = iaAudio
                 if (ia) segment.write(tampon, 0, n)
 
@@ -603,11 +632,17 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
                             }
                             envoyer(segment.size())
                         }
-                        // Seulement de la musique ou du silence : on ne garde que la dernière seconde.
+                        // La reconnaissance du téléphone n'a rien compris (autre langue ?) :
+                        // s'il y a des paroles, l'IA écoute quand même ; sinon (musique, silence)
+                        // on ne garde que la dernière seconde.
                         sous.isEmpty() && dernierPartiel.isEmpty() && duree > 5f -> {
                             val o = segment.toByteArray()
-                            segment.reset()
-                            segment.write(o, o.size - parSeconde, parSeconde)
+                            if (aDeLaParole(o)) {
+                                envoyer(o.size)
+                            } else {
+                                segment.reset()
+                                segment.write(o, o.size - parSeconde, parSeconde)
+                            }
                         }
                     }
                 } else if (segment.size() > 0) {
@@ -714,6 +749,10 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
     private fun majPastille(r: TraducteurEnLigne.Resultat?) {
         val o = overlay ?: return
         when {
+            directActif -> {
+                val l = langueDirect?.let { Langues.nomDetecte(it) }.orEmpty()
+                o.pastille(if (l.isBlank()) "Interprète en direct" else "Interprète en direct · $l", 0xFF86EFAC.toInt())
+            }
             !iaAudio -> o.pastille("Hors ligne · ${langueVosk.nom.lowercase()}", 0xB3FFFFFF.toInt())
             r == null -> {
                 val l = langueStable?.let { Langues.nomDetecte(it) }.orEmpty()
@@ -816,8 +855,8 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
         val textePropre = if (local) nettoyer(texteVosk) else null
         val forme = ia.formeConseillee(textePossible = textePropre != null)
         derniereForme = forme
-        val delai = if (textePropre != null) ia.delaiConseille(forme) else 9_000L
-        val tour = Tour(numeroTour++, locuteur, textePropre ?: texteVosk, maintenant + delai, maintenant + 11_000L)
+        val delai = if (textePropre != null) ia.delaiConseille(forme) else 15_000L
+        val tour = Tour(numeroTour++, locuteur, textePropre ?: texteVosk, maintenant + delai, maintenant + 20_000L)
         tours.addLast(tour)
 
         // Course n° 1 : traduction du téléphone (immédiate, sans internet)
@@ -838,7 +877,7 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
 
         // Course n° 2 : l'IA (si joignable)
         if (ia.disponible() && interroger) {
-            val indice = if (langue.code == Langues.AUTO) langueStable else langue.code
+            val indice = if (langue.code == Langues.AUTO) langueStable ?: langueProbable else langue.code
             ia.traduire(forme, pcm, frequence, textePropre ?: texteVosk, indice, contexte.toList(), locuteur) { r ->
                 main.post { reponseIA(tour, r) }
             }
@@ -858,11 +897,13 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
             if (!r.langue.isNullOrBlank()) {
                 derniereLangue = r.langue
                 // Seule l'écoute du son compte pour reconnaître la langue (pas le texte).
-                if (r.forme != TraducteurEnLigne.Forme.TEXTE && r.certitude != "basse") voterLangue(r.langue)
+                if (r.forme != TraducteurEnLigne.Forme.TEXTE && r.certitude != "basse") {
+                    if (langueProbable == null && r.certitude == "haute") langueProbable = r.langue
+                    voterLangue(r.langue)
+                }
             }
             val fr = r.texte.orEmpty().trim()
-            if (fr.isEmpty() || fr == "-" || r.certitude == "basse") {
-                // Paroles mal comprises : mieux vaut se taire que dire autre chose.
+            if (fr.isEmpty() || fr == "-") {
                 tour.iaSansParole = true
             } else if (r.langue == "fr") {
                 // On parle déjà français : sous-titre seulement, pas de doublage.
@@ -921,6 +962,10 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
     }
 
     private fun majPastilleHorsLigne() {
+        if (directActif) {
+            overlay?.pastille("Interprète en direct · réseau perdu", 0xFFFDBA74.toInt())
+            return
+        }
         val ia = enLigne ?: return
         overlay?.pastille(
             if (!ia.reseauDisponible) "Pas de réseau : secours hors ligne" else "IA en pause : secours hors ligne",
@@ -941,15 +986,16 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
     /** Dernières langues entendues par l'IA (sur le son), pour stabiliser la détection. */
     private val votesLangue = ArrayDeque<String>()
     private var langueStable: String? = null
+    private var langueProbable: String? = null
     private var francaisSignale = false
     private var segmentsFrancais = 0
 
     private fun voterLangue(code: String) {
         votesLangue.addLast(code)
-        while (votesLangue.size > 5) votesLangue.removeFirst()
+        while (votesLangue.size > 4) votesLangue.removeFirst()
         val (meilleure, nombre) = votesLangue.groupingBy { it }.eachCount().maxByOrNull { it.value }?.toPair() ?: return
         val avant = langueStable
-        langueStable = if (nombre >= 3) meilleure else langueStable
+        langueStable = if (nombre >= 2) meilleure else langueStable
         if (langueStable != avant && langueStable != null) majPastille(null)
         if (langueStable == "fr" && !francaisSignale) {
             francaisSignale = true
@@ -969,6 +1015,174 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
         voix?.parler(fr, locuteur = locuteur, genre = genre)
     }
 
+    // ---------------------------------------------------------------------------------------
+    // Interprète en direct (Gemini Live Translate)
+    // ---------------------------------------------------------------------------------------
+
+    private fun directVoulu(): Boolean = iaActive() && prefs.modeDirect && !directIndisponible
+
+    /** Démarre ou arrête l'interprète en direct selon les réglages. */
+    private fun majDirect() {
+        if (!enMarche) return
+        if (directVoulu() && direct == null) demarrerDirect()
+        else if (!directVoulu() && direct != null) arreterDirect()
+    }
+
+    private fun demarrerDirect() {
+        frDirect.setLength(0)
+        origDirect.setLength(0)
+        aDireDirect.setLength(0)
+        langueDirect = null
+        lecteurDirect = LecteurDirect(prefs) { parle ->
+            main.post {
+                voixEnCours = parle
+                appliquerModeVideo()
+            }
+        }.also {
+            it.canal = voix?.canal ?: VoixFrancaise.CANAL_MEDIA
+            it.demarrer()
+        }
+        direct = InterpreteDirect(prefs, ecouteurDirect).also { it.demarrer() }
+        directActif = true
+        overlay?.statut("Connexion à l'interprète en direct…")
+        majPastille(null)
+    }
+
+    private fun arreterDirect() {
+        directActif = false
+        direct?.arreter()
+        direct = null
+        lecteurDirect?.fermer()
+        lecteurDirect = null
+        majPastille(null)
+    }
+
+    private val ecouteurDirect = object : InterpreteDirect.Ecouteur {
+        override fun surEtat(etat: InterpreteDirect.Etat, detail: String?) {
+            main.post { etatDirect(etat, detail) }
+        }
+
+        override fun surOriginal(texte: String, langue: String?) {
+            main.post { originalDirect(texte, langue) }
+        }
+
+        override fun surTraduction(texte: String) {
+            main.post { traductionDirect(texte) }
+        }
+
+        override fun surVoix(pcm: ByteArray) {
+            if (directActif && prefs.voixIA) lecteurDirect?.jouer(pcm)
+        }
+
+        override fun surFinTour() {
+            main.post { direDirect(tout = true) }
+        }
+    }
+
+    private fun etatDirect(etat: InterpreteDirect.Etat, detail: String?) {
+        if (!enMarche || direct == null) return
+        val o = overlay
+        when (etat) {
+            InterpreteDirect.Etat.CONNEXION ->
+                o?.pastille("Interprète en direct · connexion…", 0xFFFDE68A.toInt())
+            InterpreteDirect.Etat.PRET -> {
+                if (frDirect.isEmpty()) o?.statut("🎧 Interprète en direct prêt : lancez votre film")
+                majPastille(null)
+            }
+            InterpreteDirect.Etat.RECONNEXION ->
+                o?.pastille("Interprète en direct · reconnexion…", 0xFFFDE68A.toInt())
+            InterpreteDirect.Etat.LENT ->
+                o?.statut("Connexion lente : une partie du son n'a pas pu partir. (Réglages › Connexion › Économie)")
+            InterpreteDirect.Etat.INDISPONIBLE -> {
+                directIndisponible = true
+                arreterDirect()
+                o?.statut("Interprète en direct indisponible (${detail ?: "erreur"}) : traduction réplique par réplique.")
+                majPastille(null)
+            }
+        }
+    }
+
+    private fun originalDirect(texte: String, langue: String?) {
+        if (!directActif) return
+        if (texte.isNotEmpty()) {
+            fusionner(origDirect, texte)
+            if (origDirect.length > 500) origDirect.delete(0, origDirect.length - 300)
+            overlay?.origineFin(origDirect.toString().trim())
+        }
+        var code = langue?.substringBefore('-')?.substringBefore('_')?.lowercase()?.takeIf { it.length in 2..3 }
+        if (code == "cmn" || code == "yue" || code == "wuu") code = "zh"
+        if (code != null && code != langueDirect) {
+            langueDirect = code
+            majPastille(null)
+            if (code == "fr" && !francaisDirectSignale) {
+                francaisDirectSignale = true
+                overlay?.statut("Ce film parle français : l'interprète se tait.")
+            }
+        }
+    }
+
+    private fun traductionDirect(texte: String) {
+        if (!directActif) return
+        fusionner(frDirect, texte)
+        val affiche = dernieresPhrases(frDirect.toString(), 2)
+        if (frDirect.length > 600) {
+            frDirect.setLength(0)
+            frDirect.append(affiche)
+        }
+        overlay?.sousTitre(affiche.trim(), provisoire = false, fin = true)
+        // Plus rien pendant 7 s : on efface le sous-titre.
+        effacerDirect?.let { main.removeCallbacks(it) }
+        effacerDirect = Runnable {
+            if (directActif) {
+                frDirect.setLength(0)
+                overlay?.sousTitre("", provisoire = false)
+            }
+        }.also { main.postDelayed(it, 7_000) }
+        if (!prefs.voixIA) {
+            fusionner(aDireDirect, texte)
+            direDirect(tout = false)
+        }
+    }
+
+    /** Voix du téléphone (au lieu de la voix de l'IA) : dit chaque phrase terminée. */
+    private fun direDirect(tout: Boolean) {
+        if (prefs.voixIA || !directActif) {
+            aDireDirect.setLength(0)
+            return
+        }
+        minuterieDire?.let { main.removeCallbacks(it) }
+        val t = aDireDirect.toString()
+        if (t.isBlank()) return
+        val fin = if (tout) t.length else t.indexOfLast { it in ".!?…" } + 1
+        if (fin > 0) {
+            val phrase = t.substring(0, fin).trim()
+            aDireDirect.delete(0, fin)
+            if (phrase.isNotEmpty()) voix?.parler(phrase)
+        }
+        // Le reste (phrase pas finie) est dit après une petite pause.
+        if (aDireDirect.isNotBlank()) {
+            minuterieDire = Runnable { direDirect(tout = true) }.also { main.postDelayed(it, 1_500) }
+        }
+    }
+
+    /** Ajoute un morceau de texte reçu (Google envoie des morceaux, parfois le texte entier). */
+    private fun fusionner(sb: StringBuilder, morceau: String) {
+        if (morceau.isEmpty()) return
+        val actuel = sb.toString()
+        if (actuel.isNotEmpty() && morceau.length > actuel.length && morceau.startsWith(actuel)) {
+            sb.setLength(0)
+            sb.append(morceau)
+            return
+        }
+        if (sb.isNotEmpty() && sb.last() in ".,!?;:…" && morceau.first().isLetterOrDigit()) sb.append(' ')
+        sb.append(morceau)
+    }
+
+    private fun dernieresPhrases(texte: String, n: Int): String {
+        val phrases = texte.trim().split(Regex("(?<=[.!?…])\\s+")).filter { it.isNotBlank() }
+        return phrases.takeLast(n).joinToString(" ")
+    }
+
     /** Nettoyage de la phrase reconnue (majuscule, point ; mots parasites en anglais). */
     private fun nettoyer(texte: String): String? {
         val mots = texte.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
@@ -986,10 +1200,20 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
     override fun onSharedPreferenceChanged(sp: SharedPreferences?, key: String?) {
         when (key) {
             Prefs.K_DEBIT -> voix?.changerDebit()
-            Prefs.K_FORCE_VOIX -> voix?.changerForce()
+            Prefs.K_FORCE_VOIX -> {
+                voix?.changerForce()
+                lecteurDirect?.changerForce()
+            }
+            Prefs.K_MODE_DIRECT -> majDirect()
+            Prefs.K_VOIX_IA -> {
+                aDireDirect.setLength(0)
+                if (!prefs.voixIA) lecteurDirect?.taire()
+            }
             Prefs.K_TAILLE, Prefs.K_ANGLAIS, Prefs.K_LIGNES, Prefs.K_OPACITE -> overlay?.appliquerReglages()
             Prefs.K_EN_LIGNE, Prefs.K_CLE -> {
+                if (key == Prefs.K_CLE) directIndisponible = false
                 iaAudio = iaActive()
+                majDirect()
                 majPastille(null)
                 verifierLangue()
                 if (iaAudio) enLigne?.prechauffer()
@@ -1002,7 +1226,10 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
             Prefs.K_VOLUME_FILM, Prefs.K_VOLUME_VOIX -> appliquerVolumes()
             Prefs.K_VOIX -> {
                 overlay?.majBoutonVoix()
-                if (!prefs.voix) voix?.taire()
+                if (!prefs.voix) {
+                    voix?.taire()
+                    lecteurDirect?.taire()
+                }
             }
         }
     }
@@ -1038,6 +1265,9 @@ class TraductionService : Service(), SharedPreferences.OnSharedPreferenceChangeL
         } catch (_: Exception) {
         }
         projection = null
+        arreterDirect()
+        effacerDirect?.let { main.removeCallbacks(it) }
+        minuterieDire?.let { main.removeCallbacks(it) }
         overlay?.retirer()
         overlay = null
         voix?.fermer()

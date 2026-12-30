@@ -249,6 +249,20 @@
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="4dp"
                                 android:textSize="14sp" />
+
+                            <com.google.android.material.materialswitch.MaterialSwitch
+                                android:id="@+id/swDirect"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:text="Interprète en direct (recommandé)" />
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="Écoute tout le film en continu, reconnaît la langue tout seul et parle français avec la voix des acteurs, sans sauter de répliques. Demande une bonne connexion (environ 250 Mo par heure)."
+                                android:textColor="@color/texte_doux"
+                                android:textSize="13sp" />
                         </LinearLayout>
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
@@ -372,6 +386,12 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:text="Une voix par personne qui parle" />
+
+                        <com.google.android.material.materialswitch.MaterialSwitch
+                            android:id="@+id/swVoixIA"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="Interprète en direct : voix de l'IA (imite les acteurs)" />
 
                         <TextView
                             android:id="@+id/lblForce"

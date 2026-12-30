@@ -82,6 +82,7 @@ class Overlay(
 
     private var texteActuel = ""
     private var provisoireActuel = false
+    private var finActuelle = false
     private var couleurActuelle = 0xFFFFFFFF.toInt()
 
     fun afficher() {
@@ -161,17 +162,26 @@ class Overlay(
         txtEn.text = texte
     }
 
+    /** Texte d'origine qui défile (interprète en direct) : on montre la fin. */
+    fun origineFin(texte: String) {
+        val largeur = ecran.widthPixels - dp(52)
+        val px = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, (prefs.taille * 0.62f).coerceAtLeast(11f), ecran)
+        val max = (largeur / (px * 0.55f)).toInt().coerceAtLeast(10)
+        txtEn.text = if (texte.length <= max) texte else "…" + texte.takeLast(max - 1).trimStart()
+    }
+
     /**
      * Affiche la phrase en cours ; [provisoire] = en cours d'écoute (jaune) ;
      * [couleur] = couleur de la personne qui parle (conversation).
      */
-    fun sousTitre(texte: String, provisoire: Boolean, couleur: Int = 0xFFFFFFFF.toInt()) {
+    fun sousTitre(texte: String, provisoire: Boolean, couleur: Int = 0xFFFFFFFF.toInt(), fin: Boolean = false) {
         texteActuel = texte
         provisoireActuel = provisoire
         couleurActuelle = couleur
+        finActuelle = fin
         txtFr.setTextColor(if (provisoire) 0xFFFFE082.toInt() else couleur)
         // Phrase en cours trop longue : on montre la fin (les derniers mots entendus).
-        txtFr.text = if (provisoire) finVisible(texte) else texte
+        txtFr.text = if (provisoire || fin) finVisible(texte) else texte
         if (texte.isNotBlank()) statut(null)
     }
 
@@ -192,7 +202,7 @@ class Overlay(
         txtFr.maxLines = prefs.lignesMax.coerceIn(1, 4)
         txtEn.visibility = if (prefs.anglais) View.VISIBLE else View.GONE
         carte.background.mutate().alpha = (prefs.opacite.coerceIn(0, 95) * 255 / 100)
-        if (texteActuel.isNotEmpty()) sousTitre(texteActuel, provisoireActuel, couleurActuelle)
+        if (texteActuel.isNotEmpty()) sousTitre(texteActuel, provisoireActuel, couleurActuelle, finActuelle)
     }
 
     fun majBoutonVoix() {

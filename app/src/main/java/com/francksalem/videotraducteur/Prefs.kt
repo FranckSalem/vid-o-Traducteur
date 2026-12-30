@@ -67,6 +67,26 @@ class Prefs(context: Context) {
         get() = sp.getString(K_MODELE_VARIANTE, "") ?: ""
         set(v) = sp.edit().putString(K_MODELE_VARIANTE, v).apply()
 
+    /** Interprète en direct (Gemini Live Translate) plutôt que réplique par réplique. */
+    var modeDirect: Boolean
+        get() = sp.getBoolean(K_MODE_DIRECT, true)
+        set(v) = sp.edit().putBoolean(K_MODE_DIRECT, v).apply()
+
+    /** Interprète en direct : voix de l'IA (imite les acteurs) ou voix française du téléphone. */
+    var voixIA: Boolean
+        get() = sp.getBoolean(K_VOIX_IA, true)
+        set(v) = sp.edit().putBoolean(K_VOIX_IA, v).apply()
+
+    /** Modèle d'interprétation simultanée qui a marché la dernière fois. */
+    var modeleDirect: String
+        get() = sp.getString(K_MODELE_DIRECT, "") ?: ""
+        set(v) = sp.edit().putString(K_MODELE_DIRECT, v).apply()
+
+    /** Placement des réglages accepté par Google pour ce modèle (0 à 2). */
+    var varianteDirect: Int
+        get() = sp.getInt(K_VARIANTE_DIRECT, 0)
+        set(v) = sp.edit().putInt(K_VARIANTE_DIRECT, v).apply()
+
     /** Modèle IA retenu pour écouter le son (souvent différent de celui du texte). */
     var modeleAudio: String
         get() = sp.getString(K_MODELE_AUDIO, "") ?: ""
@@ -167,6 +187,10 @@ class Prefs(context: Context) {
         const val K_QUALITE = "qualite_en_ligne"
         const val K_VARIANTE = "variante_reflexion"
         const val K_MODELE_AUDIO = "modele_ia_audio"
+        const val K_MODE_DIRECT = "mode_direct"
+        const val K_VOIX_IA = "voix_ia_direct"
+        const val K_MODELE_DIRECT = "modele_direct"
+        const val K_VARIANTE_DIRECT = "variante_direct"
         const val K_VARIANTES = "variantes_reflexion"
         const val K_MODELE_VARIANTE = "modele_variante"
     }

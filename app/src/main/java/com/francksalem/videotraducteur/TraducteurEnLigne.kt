@@ -186,7 +186,8 @@ class TraducteurEnLigne(private val prefs: Prefs) {
             fin(Resultat(null, etatPause, forme = forme))
             return
         }
-        if (enCours.get() >= 3) {
+        // Les demandes attendent leur tour (3 à la fois) au lieu d'être abandonnées.
+        if (enCours.get() >= 8) {
             fin(Resultat(null, Etat.IGNORE, "en retard", forme = forme))
             return
         }
@@ -300,11 +301,18 @@ class TraducteurEnLigne(private val prefs: Prefs) {
             if (r.etat != Etat.MODELE && r.etat != Etat.QUOTA) break
         }
         when (dernier.etat) {
-            Etat.QUOTA -> pause(60_000, Etat.QUOTA)
+            // Google indique souvent quand réessayer (« retry in 23s ») : on attend juste ce qu'il faut.
+            Etat.QUOTA -> pause(attenteQuota(dernier.detail), Etat.QUOTA)
             Etat.RESEAU -> pause(4_000, Etat.RESEAU) // courte pause : la connexion peut revenir vite
             else -> {}
         }
         return dernier
+    }
+
+    private fun attenteQuota(detail: String?): Long {
+        val s = Regex("retry in ([0-9.]+) ?s", RegexOption.IGNORE_CASE).find(detail.orEmpty())
+            ?.groupValues?.get(1)?.toDoubleOrNull()
+        return ((s ?: 20.0) * 1000).toLong().coerceIn(3_000L, 60_000L)
     }
 
     private fun pause(ms: Long, etat: Etat) {
@@ -409,7 +417,7 @@ class TraducteurEnLigne(private val prefs: Prefs) {
                         (msg.contains("not found", true) || msg.contains("not supported", true)) -> Etat.MODELE
                     else -> Etat.ERREUR
                 }
-                return Resultat(null, etat, "$code $msg".trim().take(160), forme = forme)
+                return Resultat(null, etat, "$code $msg".trim().take(if (etat == Etat.QUOTA) 600 else 160), forme = forme)
             }
         } catch (e: IOException) {
             return Resultat(null, Etat.RESEAU, e.message ?: "", forme = forme)
